@@ -1,7 +1,7 @@
 """
-dashboard/server.py — Interactive Engineering & Signal Analysis Studio for EAS SPS PINN
+dashboard/server.py — Interactive Engineering & Signal Analysis Command Studio for EAS SPS PINN
 (Zero external web dependencies; powered by pure-NumPy `enose_sps.dsp`, `eas_data.py`,
-`eas_physics.py`, and verified outputs in `results/`).
+`eas_physics.py`, `tests.test_dsp_vs_scipy`, and verified outputs in `results/`).
 
 Usage:
     python dashboard/server.py --port 8050
@@ -100,7 +100,6 @@ def _build_uci308_classifier_cache() -> Dict[str, Any]:
     rows = ds["features_rows"]
     meta = ds["sample_meta"]
 
-    # Extract 16 S*_max + S*_r5_Alf + S*_r11_Alf + S*_r3_Ahf features cleanly
     feat_cols = [f"S{s}_max" for s in range(1, 17)]
     alf_cols = [f"S{s}_r6_Alf" for s in range(1, 17)]
     ahf_cols = [f"S{s}_r3_Ahf" for s in range(1, 17)]
@@ -116,7 +115,7 @@ def _build_uci308_classifier_cache() -> Dict[str, Any]:
         smax_mat[i] = [float(r[c]) for c in feat_cols]
         labels.append(str(m["lab"]))
 
-    # Z-score + SVD PCA
+    # Full 48-feature Z-score + SVD PCA
     mu = np.mean(X, axis=0)
     sd = np.std(X, axis=0)
     sd[sd < 1e-12] = 1.0
@@ -126,11 +125,16 @@ def _build_uci308_classifier_cache() -> Dict[str, Any]:
     var_pct = (eig / max(float(np.sum(eig)), 1e-12) * 100.0).tolist()
     coords = U[:, :2] * S[:2]
 
+    # 16-sensor S*_max Z-score PCA loadings for interpretable sensor contribution
+    mu16 = np.mean(smax_mat, axis=0)
+    sd16 = np.std(smax_mat, axis=0)
+    sd16[sd16 < 1e-12] = 1.0
+    _, _, vt16 = np.linalg.svd((smax_mat - mu16) / sd16, full_matrices=False)
+
     # Pairwise Euclidean distance in standardized feature space
     diff = Xz[:, None, :] - Xz[None, :, :]
     dist_mat = np.sqrt(np.sum(diff * diff, axis=-1))
 
-    # Leave-One-Out k-NN accuracy for k in (1, 3, 5)
     loo_acc: Dict[str, float] = {}
     preds_k3: List[str] = []
     for k in (1, 3, 5):
@@ -138,7 +142,6 @@ def _build_uci308_classifier_cache() -> Dict[str, Any]:
         for i in range(len(meta)):
             order = np.argsort(dist_mat[i])
             nbrs = [j for j in order if j != i][:k]
-            # Inverse-distance weighted vote
             votes: Dict[str, float] = {}
             for j in nbrs:
                 w = 1.0 / max(float(dist_mat[i, j]), 1e-6)
@@ -160,6 +163,8 @@ def _build_uci308_classifier_cache() -> Dict[str, Any]:
         "dist_mat": dist_mat,
         "coords": coords,
         "var_pct": [round(float(v), 2) for v in var_pct[:3]],
+        "loadings_pc1": [round(float(v), 4) for v in vt16[0]],
+        "loadings_pc2": [round(float(v), 4) for v in vt16[1]],
         "labels": labels,
         "preds_k3": preds_k3,
         "loo_acc": loo_acc,
@@ -178,12 +183,10 @@ def _build_uci270_classifier_cache() -> Dict[str, Any]:
     batch = ds["batch"]
     names = ds["class_names"]
 
-    # Extract 16 steady-state Delta R features (indices 0, 8, ..., 120)
     dr = X[:, 0::8]
     valid_mask = np.all(dr > 0.0, axis=1)
     log_dr = np.log(np.maximum(dr, 1e-6))
 
-    # PCA on valid samples
     X_val = log_dr[valid_mask]
     mu = np.mean(X_val, axis=0)
     sd = np.std(X_val, axis=0)
@@ -192,9 +195,8 @@ def _build_uci270_classifier_cache() -> Dict[str, Any]:
     _, S, Vt = np.linalg.svd((X_val - mu) / sd, full_matrices=False)
     eig = (S ** 2) / max(1, X_val.shape[0] - 1)
     var_pct = (eig / max(float(np.sum(eig)), 1e-12) * 100.0).tolist()
-    proj = Xz @ Vt[:2].T  # (13910, 2)
+    proj = Xz @ Vt[:2].T
 
-    # Batch centroids in PCA space
     centroids = []
     for b in range(1, 11):
         m = (batch == b) & valid_mask
@@ -205,7 +207,6 @@ def _build_uci270_classifier_cache() -> Dict[str, Any]:
             "pc2": round(float(np.mean(proj[m, 1])), 4),
         })
 
-    # Subsample 900 valid points stratified across batches for fast UI scatter
     rng = np.random.default_rng(2026)
     scatter = []
     for b in range(1, 11):
@@ -220,7 +221,6 @@ def _build_uci270_classifier_cache() -> Dict[str, Any]:
                 "conc": round(float(conc[idx]), 2),
             })
 
-    # Train 6-gas Ridge one-hot classifier on Batch 1 ONLY (reproduces PDF Fig. 5 left)
     b1_mask = (batch == 1) & valid_mask
     X_b1 = Xz[b1_mask]
     Y_b1 = np.zeros((X_b1.shape[0], 6), dtype=np.float64)
@@ -263,7 +263,7 @@ def _build_uci270_classifier_cache() -> Dict[str, Any]:
 
 
 # =============================================================================
-# SIGNAL LAB DSP PIPELINE (100% PURE-NUMPY enose_sps.dsp + SCIPY VERIFICATION)
+# SHARED DSP HELPERS (PURE-NUMPY enose_sps.dsp + SCIPY CROSS-CHECK)
 # =============================================================================
 
 def _downsample_xy(x: np.ndarray, y: np.ndarray, max_pts: int = 1200) -> Tuple[np.ndarray, np.ndarray]:
@@ -273,127 +273,71 @@ def _downsample_xy(x: np.ndarray, y: np.ndarray, max_pts: int = 1200) -> Tuple[n
     return x[::step], y[::step]
 
 
-def _run_signal_pipeline(params: Dict[str, str]) -> Dict[str, Any]:
-    dataset = params.get("dataset", "uci322_1hz")
-    mixture = params.get("mixture", "ethylene_CO")
-    sample_idx = max(0, min(57, int(params.get("sample_idx", "2"))))
-    channel = max(0, min(15, int(params.get("channel", "0"))))
-    unit = params.get("unit", "conductance")
+def _apply_baseline_detrend(x: np.ndarray, baseline: str, detrend: str) -> np.ndarray:
+    out = x.astype(np.float64, copy=True)
+    n_base = max(5, min(out.size, out.size // 15))
+    x0 = float(np.median(out[:n_base]))
 
-    engine = params.get("engine", "savgol")
-    win_sz = max(3, int(params.get("window_size", "15")))
-    if win_sz % 2 == 0:
-        win_sz += 1
-    poly = max(1, min(4, int(params.get("polyorder", "2"))))
-    deriv = max(0, min(2, int(params.get("deriv", "0"))))
-    filter_kind = params.get("filter_kind", "lowpass")
-    fc_low = float(params.get("cutoff_hz", "0.05"))
-    fc_high = float(params.get("cutoff_high_hz", "0.20"))
-    order = max(1, min(6, int(params.get("butter_order", "3"))))
-    zero_phase = params.get("zero_phase", "1") == "1"
-    spec_win = params.get("spec_window", "hann")
+    if baseline == "diff":
+        out = out - x0
+    elif baseline == "rel":
+        denom = abs(x0) if abs(x0) > 1e-9 else 1.0
+        out = (out - x0) / denom
+    elif baseline == "zscore":
+        sd = float(np.std(out))
+        out = (out - float(np.mean(out))) / (sd if sd > 1e-12 else 1.0)
+    elif baseline == "minmax":
+        lo, hi = float(np.min(out)), float(np.max(out))
+        span = hi - lo if (hi - lo) > 1e-12 else 1.0
+        out = (out - lo) / span
 
-    sp_ref_val: np.ndarray | None = None
-    sp_label = ""
-    extra_info: Dict[str, Any] = {}
+    if detrend in ("mean", "constant"):
+        out = dsp._detrend_segment(out, "constant")
+    elif detrend == "linear":
+        out = dsp._detrend_segment(out, "linear")
+    return out
 
-    if dataset == "uci308":
-        ds = _get_uci308()
-        fs = 25.0
-        raw_full = ds["series"][sample_idx, channel]  # 7500 pts (300 s)
-        t_full = np.arange(raw_full.size, dtype=np.float64) / fs
-        t_start = max(0.0, float(params.get("t_start", "0")))
-        t_end = min(300.0, float(params.get("t_end", "300")))
-        if t_end <= t_start + 2.0:
-            t_start, t_end = 0.0, 300.0
-        mask = (t_full >= t_start) & (t_full <= t_end)
-        t = t_full[mask]
-        x_raw = raw_full[mask]
-        # Reference signal: S4 or S7 for cross-correlation comparison
-        ref_ch = 3 if channel != 3 else 0
-        sp_ref_val = ds["series"][sample_idx, ref_ch][mask]
-        sp_label = f"Sensor S{ref_ch+1} (Referensi)"
-        m_meta = ds["sample_meta"][sample_idx]
-        extra_info = {
-            "sample_label": m_meta["lab"],
-            "exp_id": m_meta["exp"],
-            "ace_conc": m_meta["ace_conc"],
-            "eth_conc": m_meta["eth_conc"],
-            "unit_label": "Delta R / R0",
-        }
-    elif dataset == "uci322_100hz":
-        d100 = _get_uci322_100hz_head(mixture)
-        fs = 100.0
-        t_full = d100["time"]
-        t_start = max(float(t_full[0]), float(params.get("t_start", "1200")))
-        t_end = min(float(t_full[-1]), float(params.get("t_end", "1400")))
-        if t_end <= t_start + 5.0:
-            t_start = float(t_full[0])
-            t_end = min(float(t_full[-1]), t_start + 200.0)
-        mask = (t_full >= t_start) & (t_full <= t_end)
-        t = t_full[mask]
-        x_raw = d100["conductance"][mask, channel]
-        sp_ref_val = d100["setpoint"][mask, 0]
-        sp_label = "CO Set Point (ppm)" if "co" in mixture.lower() else "CH4 Set Point (ppm)"
-        if unit == "resistance_kohm":
-            x_raw = 40000.0 / np.where(np.abs(x_raw) > 1e-3, x_raw, np.nan_to_num(x_raw) + 1e-3)
-        extra_info = {
-            "mixture": mixture,
-            "n_duplicates_window": d100["n_duplicates"],
-            "n_skipped_window": d100["n_skipped"],
-            "unit_label": "Resistance (kOhm)" if unit == "resistance_kohm" else "Conductance (S_i)",
-            "fault_warning": "PERINGATAN: ch2 pada ethylene_CO adalah kanal rusak (<=0 pada 19,8% & spike 2.8e4)!" if ("co" in mixture.lower() and channel == 1) else "",
-        }
-    else:  # uci322_1hz
-        c1 = _get_uci322_1hz(mixture)
-        fs = 1.0
-        t_full = c1["time"]
-        t_start = max(float(t_full[0]), float(params.get("t_start", "14000")))
-        t_end = min(float(t_full[-1]), float(params.get("t_end", "15600")))
-        if t_end <= t_start + 20.0:
-            t_start = 1200.0
-            t_end = 2400.0
-        mask = (t_full >= t_start) & (t_full <= t_end)
-        t = t_full[mask]
-        x_raw = c1["conductance"][mask, channel]
-        sp_ref_val = c1["setpoint"][mask, 0]
-        sp_label = "CO Set Point (ppm)" if "co" in mixture.lower() else "CH4 Set Point (ppm)"
-        if unit == "resistance_kohm":
-            x_raw = 40000.0 / np.where(np.abs(x_raw) > 1e-3, x_raw, 1e-3)
-        extra_info = {
-            "mixture": mixture,
-            "n_duplicates_full": int(c1["n_duplicates"]),
-            "n_skipped_full": int(c1["n_skipped"]),
-            "unit_label": "Resistance (kOhm)" if unit == "resistance_kohm" else "Conductance (S_i)",
-            "fault_warning": "PERINGATAN: ch2 pada ethylene_CO adalah kanal rusak (wajib dieksklusi pada pemodelan P1/P2)!" if ("co" in mixture.lower() and channel == 1) else "",
-        }
 
-    # Ensure window fits signal
-    n = x_raw.size
-    win_eff = min(win_sz, n if n % 2 == 1 else max(3, n - 1))
-    poly_eff = min(poly, win_eff - 1)
+def _apply_single_filter(
+    x: np.ndarray,
+    fs: float,
+    engine: str,
+    win_sz: int,
+    poly: int,
+    deriv: int,
+    filter_kind: str,
+    fc_low: float,
+    fc_high: float,
+    order: int,
+    zero_phase: bool,
+    spec_win: str,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, float, float | None]:
+    """Run one pure-NumPy filter pipeline and verify against SciPy when applicable."""
+    n = x.size
+    win_eff = max(3, min(win_sz if win_sz % 2 == 1 else win_sz + 1, n if n % 2 == 1 else max(3, n - 1)))
+    poly_eff = max(1, min(poly, win_eff - 1))
     nyq = 0.5 * fs
-    fc_l = max(1e-4, min(nyq * 0.95, fc_low))
-    fc_h = max(fc_l + 1e-3, min(nyq * 0.96, fc_high))
+    fc_l = max(1e-4, min(nyq * 0.94, fc_low))
+    fc_h = max(fc_l + 1e-4, min(nyq * 0.96, fc_high))
 
     b_coeff = np.array([1.0], dtype=np.float64)
     a_coeff = np.array([1.0], dtype=np.float64)
     scipy_err: float | None = None
     delay_est = 0.0
 
-    if engine == "none":
-        y_filt = x_raw.copy()
+    if engine in ("none", "off"):
+        y_filt = x.copy()
         scipy_err = 0.0
     elif engine == "ma":
         h = dsp.moving_average_kernel(win_eff)
         b_coeff = h
-        if zero_phase:
+        if zero_phase and n > win_eff:
             pad = (win_eff - 1) // 2
-            y_filt = dsp.convolve(np.pad(x_raw, pad, mode="edge"), h, mode="valid")
-            y_sp = sp_signal.convolve(np.pad(x_raw, pad, mode="edge"), h, mode="valid")
+            y_filt = dsp.convolve(np.pad(x, pad, mode="edge"), h, mode="valid")
+            y_sp = sp_signal.convolve(np.pad(x, pad, mode="edge"), h, mode="valid")
         else:
-            y_filt = dsp.lfilter(h, [1.0], x_raw)
-            y_sp = sp_signal.lfilter(h, [1.0], x_raw)
+            y_filt = dsp.lfilter(h, [1.0], x)
+            y_sp = sp_signal.lfilter(h, [1.0], x)
             delay_est = 0.5 * (win_eff - 1) / fs
         scipy_err = float(np.max(np.abs(y_filt - y_sp)))
     elif engine == "gaussian":
@@ -401,33 +345,38 @@ def _run_signal_pipeline(params: Dict[str, str]) -> Dict[str, Any]:
         h = dsp.gaussian_kernel(sigma, m_win=win_eff)
         b_coeff = h
         pad = (win_eff - 1) // 2
-        if zero_phase:
-            y_filt = dsp.convolve(np.pad(x_raw, pad, mode="edge"), h, mode="valid")
-            y_sp = sp_signal.convolve(np.pad(x_raw, pad, mode="edge"), h, mode="valid")
+        if zero_phase and n > win_eff:
+            y_filt = dsp.convolve(np.pad(x, pad, mode="edge"), h, mode="valid")
+            y_sp = sp_signal.convolve(np.pad(x, pad, mode="edge"), h, mode="valid")
         else:
-            y_filt = dsp.lfilter(h, [1.0], x_raw)
-            y_sp = sp_signal.lfilter(h, [1.0], x_raw)
+            y_filt = dsp.lfilter(h, [1.0], x)
+            y_sp = sp_signal.lfilter(h, [1.0], x)
             delay_est = pad / fs
         scipy_err = float(np.max(np.abs(y_filt - y_sp)))
     elif engine == "savgol":
         d_eff = min(deriv, poly_eff)
-        y_filt = dsp.savgol_filter(x_raw, win_eff, poly_eff, deriv=d_eff, delta=1.0 / fs, mode="interp")
-        y_sp = sp_signal.savgol_filter(x_raw, win_eff, poly_eff, deriv=d_eff, delta=1.0 / fs, mode="interp")
+        y_filt = dsp.savgol_filter(x, win_eff, poly_eff, deriv=d_eff, delta=1.0 / fs, mode="interp")
+        y_sp = sp_signal.savgol_filter(x, win_eff, poly_eff, deriv=d_eff, delta=1.0 / fs, mode="interp")
         b_coeff = dsp.savgol_coeffs(win_eff, poly_eff, deriv=d_eff, delta=1.0 / fs)
         scipy_err = float(np.max(np.abs(y_filt - y_sp)))
     elif engine == "fir":
         taps = max(11, win_eff)
         cutoff_arg: Any = (fc_l, fc_h) if filter_kind in ("bandpass", "bandstop") else fc_l
-        h = dsp.fir_design(taps, cutoff=cutoff_arg, fs=fs, kind=filter_kind, win=spec_win if spec_win != "rect" else "hamming")
+        win_use = spec_win if spec_win != "rect" else "hamming"
+        h = dsp.fir_design(taps, cutoff=cutoff_arg, fs=fs, kind=filter_kind, win=win_use)
         b_coeff = h
-        if zero_phase and n > 3 * taps:
-            y_filt = dsp.filtfilt(h, [1.0], x_raw)
-            y_sp = sp_signal.filtfilt(sp_signal.firwin(taps, cutoff_arg, fs=fs, window=spec_win if spec_win != "rect" else "hamming", pass_zero=filter_kind), [1.0], x_raw)
+        if zero_phase and n > 3 * taps + 2:
+            y_filt = dsp.filtfilt(h, [1.0], x)
+            y_sp = sp_signal.filtfilt(
+                sp_signal.firwin(taps, cutoff_arg, fs=fs, window=win_use, pass_zero=filter_kind),
+                [1.0],
+                x,
+            )
         else:
-            zi = dsp.lfilter_zi(h, [1.0]) * x_raw[0]
-            y_filt, _ = dsp.lfilter(h, [1.0], x_raw, zi=zi)
-            b_sp = sp_signal.firwin(taps, cutoff_arg, fs=fs, window=spec_win if spec_win != "rect" else "hamming", pass_zero=filter_kind)
-            y_sp, _ = sp_signal.lfilter(b_sp, [1.0], x_raw, zi=sp_signal.lfilter_zi(b_sp, [1.0]) * x_raw[0])
+            zi = dsp.lfilter_zi(h, [1.0]) * x[0]
+            y_filt, _ = dsp.lfilter(h, [1.0], x, zi=zi)
+            b_sp = sp_signal.firwin(taps, cutoff_arg, fs=fs, window=win_use, pass_zero=filter_kind)
+            y_sp, _ = sp_signal.lfilter(b_sp, [1.0], x, zi=sp_signal.lfilter_zi(b_sp, [1.0]) * x[0])
             delay_est = 0.5 * (taps - 1) / fs
         scipy_err = float(np.max(np.abs(y_filt - y_sp)))
     elif engine == "butter":
@@ -435,47 +384,264 @@ def _run_signal_pipeline(params: Dict[str, str]) -> Dict[str, Any]:
         b_coeff, a_coeff = dsp.butter(order, fc_l, fs=fs, kind=kind_b)
         b_sp, a_sp = sp_signal.butter(order, fc_l, btype=kind_b, fs=fs)
         if zero_phase and n > 3 * (order + 1) + 2:
-            y_filt = dsp.filtfilt(b_coeff, a_coeff, x_raw)
-            y_sp = sp_signal.filtfilt(b_sp, a_sp, x_raw)
+            y_filt = dsp.filtfilt(b_coeff, a_coeff, x)
+            y_sp = sp_signal.filtfilt(b_sp, a_sp, x)
         else:
-            zi = dsp.lfilter_zi(b_coeff, a_coeff) * x_raw[0]
-            y_filt, _ = dsp.lfilter(b_coeff, a_coeff, x_raw, zi=zi)
-            y_sp, _ = sp_signal.lfilter(b_sp, a_sp, x_raw, zi=sp_signal.lfilter_zi(b_sp, a_sp) * x_raw[0])
+            zi = dsp.lfilter_zi(b_coeff, a_coeff) * x[0]
+            y_filt, _ = dsp.lfilter(b_coeff, a_coeff, x, zi=zi)
+            y_sp, _ = sp_signal.lfilter(b_sp, a_sp, x, zi=sp_signal.lfilter_zi(b_sp, a_sp) * x[0])
             delay_est = float(order) / (2.0 * math.pi * fc_l)
         scipy_err = float(np.max(np.abs(y_filt - y_sp)))
     elif engine == "median":
-        y_filt = dsp.median_filter(x_raw, k=win_eff)
-        y_sp = sp_signal.medfilt(x_raw, kernel_size=win_eff)
+        y_filt = dsp.median_filter(x, k=win_eff)
+        y_sp = sp_signal.medfilt(x, kernel_size=win_eff)
         half = win_eff // 2
         scipy_err = float(np.max(np.abs(y_filt[half:-half] - y_sp[half:-half]))) if n > win_eff else 0.0
     elif engine == "hampel":
-        y_filt = dsp.hampel(x_raw, k=max(3, win_eff), nsigma=3.0)
+        y_filt = dsp.hampel(x, k=max(3, win_eff), nsigma=3.0)
         scipy_err = None
     else:
-        y_filt = x_raw.copy()
+        y_filt = x.copy()
 
-    # Derivative comparison (Bagian 1.4): Savitzky-Golay vs Finite Difference
+    return y_filt, b_coeff, a_coeff, delay_est, scipy_err
+
+
+def _compute_spectrum(
+    x: np.ndarray,
+    fs: float,
+    method: str,
+    spec_win: str,
+) -> Tuple[np.ndarray, np.ndarray]:
+    n = x.size
+    if method == "periodogram":
+        return dsp.periodogram(x, fs=fs, win=spec_win, detrend="constant", scaling="density")
+    if method == "rfft":
+        f_p, p_p = dsp.periodogram(x, fs=fs, win=spec_win, detrend="constant", scaling="spectrum")
+        return f_p, np.sqrt(np.maximum(p_p, 1e-30))
+    nperseg = min(1024 if fs >= 25.0 else 256, max(32, n // 3))
+    return dsp.welch(x, fs=fs, nperseg=nperseg, noverlap=nperseg // 2, win=spec_win, detrend="constant")
+
+
+def _band_power_db(freqs: np.ndarray, spec: np.ndarray, f_lo: float, f_hi: float) -> float:
+    if freqs.size < 2:
+        return -120.0
+    df = float(freqs[1] - freqs[0])
+    mask = (freqs >= f_lo) & (freqs <= f_hi)
+    if not np.any(mask):
+        idx = int(np.argmin(np.abs(freqs - 0.5 * (f_lo + f_hi))))
+        val = float(spec[idx]) * df
+    else:
+        val = float(np.sum(spec[mask])) * df
+    return round(10.0 * math.log10(max(val, 1e-18)), 3)
+
+
+def _load_signal_slice(params: Dict[str, str]) -> Dict[str, Any]:
+    """Load raw time-series slice for Channel A & Channel B across UCI 308 or UCI 322."""
+    dataset = params.get("dataset", "uci322_1hz")
+    mixture = params.get("mixture", "ethylene_CO")
+    sample_idx = max(0, min(57, int(params.get("sample_idx", "2"))))
+    channel = max(0, min(15, int(params.get("channel", "0"))))
+    default_ch_b = "3" if channel != 3 else "0"
+    channel_b = max(0, min(15, int(params.get("channel_b", default_ch_b))))
+    unit = params.get("unit", "conductance")
+
+    if dataset == "uci308":
+        ds = _get_uci308()
+        fs = 25.0
+        t_full = np.arange(ds["series"].shape[2], dtype=np.float64) / fs
+        t_start = max(0.0, float(params.get("t_start", "0")))
+        t_end = min(300.0, float(params.get("t_end", "300")))
+        if t_end <= t_start + 2.0:
+            t_start, t_end = 0.0, 300.0
+        mask = (t_full >= t_start) & (t_full <= t_end)
+        t = t_full[mask]
+        x_raw = ds["series"][sample_idx, channel][mask]
+        x_b_raw = ds["series"][sample_idx, channel_b][mask]
+        m_meta = ds["sample_meta"][sample_idx]
+        sp_label = f"Sensor S{channel_b + 1}"
+        extra_info = {
+            "sample_label": m_meta["lab"],
+            "exp_id": m_meta["exp"],
+            "ace_conc": m_meta["ace_conc"],
+            "eth_conc": m_meta["eth_conc"],
+            "unit_label": "Delta R / R0",
+            "audit_status": "ok",
+            "audit_msg": f"Audit Waktu Valid: UCI 308 (exp {m_meta['exp']}, {m_meta['lab']}) dicuplik seragam Fs = 25 Hz (Nyquist = 12.5 Hz). Frekuensi napas ventilator ~0.0769 Hz.",
+        }
+    elif dataset == "uci322_100hz":
+        d100 = _get_uci322_100hz_head(mixture)
+        fs = 100.0
+        t_full = d100["time"]
+        t_start = max(float(t_full[0]), float(params.get("t_start", "1200")))
+        t_end = min(float(t_full[-1]), float(params.get("t_end", "1320")))
+        if t_end <= t_start + 5.0:
+            t_start = float(t_full[0])
+            t_end = min(float(t_full[-1]), t_start + 120.0)
+        mask = (t_full >= t_start) & (t_full <= t_end)
+        t = t_full[mask]
+        x_raw = d100["conductance"][mask, channel]
+        x_b_raw = d100["conductance"][mask, channel_b]
+        sp_label = f"ch{channel_b + 1}"
+        if unit == "resistance_kohm":
+            x_raw = 40000.0 / np.where(np.abs(x_raw) > 1e-3, x_raw, 1e-3)
+            x_b_raw = 40000.0 / np.where(np.abs(x_b_raw) > 1e-3, x_b_raw, 1e-3)
+        is_fault = "co" in mixture.lower() and channel == 1
+        extra_info = {
+            "mixture": mixture,
+            "n_duplicates_window": d100["n_duplicates"],
+            "n_skipped_window": d100["n_skipped"],
+            "unit_label": "Resistance (kOhm)" if unit == "resistance_kohm" else "Conductance (S_i)",
+            "fault_warning": "PERINGATAN: ch2 pada ethylene_CO adalah kanal rusak (<=0 pada 19,8% & spike 2.8e4)!" if is_fault else "",
+            "audit_status": "danger" if is_fault else "warn",
+            "audit_msg": (
+                f"Kanal ch2 RUSAK terdeteksi pada {mixture}!" if is_fault
+                else f"Audit Raw 100 Hz ({mixture}): Terdeteksi jitter dt=0 & dt=0.02s serta garis interferensi 39.99 Hz -> wajib anti-aliasing sebelum desimasi ke 1 Hz."
+            ),
+        }
+    else:
+        c1 = _get_uci322_1hz(mixture)
+        fs = 1.0
+        t_full = c1["time"]
+        t_start = max(float(t_full[0]), float(params.get("t_start", "14000")))
+        t_end = min(float(t_full[-1]), float(params.get("t_end", "15600")))
+        if t_end <= t_start + 20.0:
+            t_start, t_end = 1200.0, 2400.0
+        mask = (t_full >= t_start) & (t_full <= t_end)
+        t = t_full[mask]
+        x_raw = c1["conductance"][mask, channel]
+        x_b_raw = c1["conductance"][mask, channel_b]
+        sp_label = f"ch{channel_b + 1}"
+        if unit == "resistance_kohm":
+            x_raw = 40000.0 / np.where(np.abs(x_raw) > 1e-3, x_raw, 1e-3)
+            x_b_raw = 40000.0 / np.where(np.abs(x_b_raw) > 1e-3, x_b_raw, 1e-3)
+        is_fault = "co" in mixture.lower() and channel == 1
+        extra_info = {
+            "mixture": mixture,
+            "n_duplicates_full": int(c1["n_duplicates"]),
+            "n_skipped_full": int(c1["n_skipped"]),
+            "unit_label": "Resistance (kOhm)" if unit == "resistance_kohm" else "Conductance (S_i)",
+            "fault_warning": "PERINGATAN: ch2 pada ethylene_CO adalah kanal rusak (wajib dieksklusi pada pemodelan P1/P2)!" if is_fault else "",
+            "audit_status": "danger" if is_fault else "ok",
+            "audit_msg": (
+                f"Kanal ch2 RUSAK pada {mixture} (wajib eksklusi di P1/P2)!" if is_fault
+                else f"Audit Cache 1 Hz ({mixture}): 2-Stage FIR Anti-Aliased (100->10->1 Hz, Nyquist = 0.5 Hz). Jitter awal: {int(c1['n_duplicates'])} dt=0 & {int(c1['n_skipped'])} dt=0.02s ditangani."
+            ),
+        }
+
+    return {
+        "t": t,
+        "x_raw": x_raw,
+        "x_b_raw": x_b_raw,
+        "fs": fs,
+        "channel": channel,
+        "channel_b": channel_b,
+        "sp_label": sp_label,
+        "extra_info": extra_info,
+    }
+
+
+def _run_signal_pipeline(params: Dict[str, str], max_pts: int = 900) -> Dict[str, Any]:
+    sl = _load_signal_slice(params)
+    t = sl["t"]
+    fs = sl["fs"]
+    nyq = 0.5 * fs
+
+    baseline = params.get("baseline", "none")
+    detrend = params.get("detrend", "none")
+    x_raw = _apply_baseline_detrend(sl["x_raw"], baseline, detrend)
+    x_b_raw = _apply_baseline_detrend(sl["x_b_raw"], baseline, detrend)
+
+    engine = params.get("engine", "savgol")
+    win_sz = max(3, int(params.get("window_size", "15")))
+    poly = max(1, min(4, int(params.get("polyorder", "2"))))
+    deriv = max(0, min(2, int(params.get("deriv", "0"))))
+    filter_kind = params.get("filter_kind", "lowpass")
+    fc_low = float(params.get("cutoff_hz", "0.05"))
+    fc_high = float(params.get("cutoff_high_hz", str(min(nyq * 0.85, max(fc_low * 2.0, 0.20)))))
+    order = max(1, min(6, int(params.get("butter_order", "3"))))
+    zero_phase = params.get("zero_phase", "1") == "1"
+    compare_both = params.get("compare_both", "0") == "1"
+    spec_win = params.get("spec_window", "hann")
+    spec_method = params.get("spec_method", "welch")
+
+    y_filt, b_coeff, a_coeff, delay_est, scipy_err = _apply_single_filter(
+        x_raw, fs, engine, win_sz, poly, deriv, filter_kind, fc_low, fc_high, order, zero_phase, spec_win
+    )
+
+    # Optional Causal vs Zero-Phase A comparison
+    y_causal_a = None
+    if compare_both and engine in ("ma", "gaussian", "fir", "butter"):
+        y_causal_a, _, _, delay_causal_a, _ = _apply_single_filter(
+            x_raw, fs, engine, win_sz, poly, deriv, filter_kind, fc_low, fc_high, order, False, spec_win
+        )
+        if zero_phase:
+            delay_est = delay_causal_a
+
+    # Optional Duel Filter B
+    engine_b = params.get("engine_b", "off")
+    win_b = max(3, int(params.get("window_b", "21")))
+    order_b = max(1, min(6, int(params.get("order_b", "3"))))
+    fc_b = float(params.get("cutoff_b", str(fc_low)))
+    y_filt_b = None
+    duel_metrics = None
+    if engine_b not in ("", "off"):
+        y_filt_b, _, _, delay_b, err_b = _apply_single_filter(
+            x_raw, fs, engine_b, win_b, poly, 0, filter_kind, fc_b, fc_high, order_b, zero_phase, spec_win
+        )
+
+    # Derivative comparison (Bagian 1.4)
+    n = x_raw.size
     sg_w = min(15 if fs <= 5.0 else 51, n if n % 2 == 1 else max(5, n - 1))
     dy_sg = dsp.savgol_filter(x_raw, sg_w, min(2, sg_w - 1), deriv=1, delta=1.0 / fs)
     dy_fd = np.diff(x_raw, prepend=x_raw[0]) * fs
     deriv_rough_ratio = float(np.std(np.diff(dy_sg)) / max(np.std(np.diff(dy_fd)), 1e-15))
 
-    # Frequency Response via dsp.freqz
+    # Frequency response + impulse & step responses
     f_hz_resp, H_resp = dsp.freqz(b_coeff, a_coeff, worN=200, fs=fs)
     mag_db = 20.0 * np.log10(np.maximum(np.abs(H_resp), 1e-6))
+    phase_deg = np.unwrap(np.angle(H_resp)) * (180.0 / math.pi)
+    n_ir = 64
+    imp_in = np.zeros(n_ir, dtype=np.float64)
+    imp_in[0] = 1.0
+    step_in = np.ones(n_ir, dtype=np.float64)
+    impulse_h = dsp.lfilter(b_coeff, a_coeff, imp_in)
+    step_s = dsp.lfilter(b_coeff, a_coeff, step_in)
 
-    # Welch PSD (Bagian 1.2 & 1.6) via dsp.welch
-    nperseg = min(1024 if fs >= 25.0 else 256, max(32, n // 3))
-    f_psd, pxx_raw = dsp.welch(x_raw, fs=fs, nperseg=nperseg, noverlap=nperseg // 2, win=spec_win, detrend="constant")
-    _, pxx_filt = dsp.welch(y_filt, fs=fs, nperseg=nperseg, noverlap=nperseg // 2, win=spec_win, detrend="constant")
-
+    # Spectrum & Auto-Clamped Band Power
+    f_psd, pxx_raw = _compute_spectrum(x_raw, fs, spec_method, spec_win)
+    _, pxx_filt = _compute_spectrum(y_filt, fs, spec_method, spec_win)
     cum_raw = np.cumsum(pxx_raw) / max(float(np.sum(pxx_raw)), 1e-18)
     cum_filt = np.cumsum(pxx_filt) / max(float(np.sum(pxx_filt)), 1e-18)
-    bw99_raw = float(f_psd[int(np.searchsorted(cum_raw, 0.99))])
-    bw99_filt = float(f_psd[int(np.searchsorted(cum_filt, 0.99))])
+    bw99_raw = float(f_psd[min(f_psd.size - 1, int(np.searchsorted(cum_raw, 0.99)))])
+    bw99_filt = float(f_psd[min(f_psd.size - 1, int(np.searchsorted(cum_filt, 0.99)))])
     peak_freq = float(f_psd[1 + int(np.argmax(pxx_raw[1:]))]) if f_psd.size > 2 else 0.0
 
-    # Roughness & Lag vs reference
+    band_low = max(0.0, float(params.get("band_low", str(round(0.01 * nyq, 5)))))
+    band_high = float(params.get("band_high", str(round(0.35 * nyq, 5))))
+    band_low = min(band_low, nyq * 0.92)
+    band_high = max(band_low + max(1e-4, nyq * 0.02), min(nyq, band_high))
+
+    p_band_raw_db = _band_power_db(f_psd, pxx_raw, band_low, band_high)
+    p_band_filt_db = _band_power_db(f_psd, pxx_filt, band_low, band_high)
+    delta_pb_db = round(p_band_filt_db - p_band_raw_db, 3)
+
+    pxx_filt_b = None
+    if y_filt_b is not None:
+        _, pxx_filt_b = _compute_spectrum(y_filt_b, fs, spec_method, spec_win)
+        r_raw_tmp = float(np.std(np.diff(x_raw))) if n > 2 else 1.0
+        r_b = float(np.std(np.diff(y_filt_b))) if n > 2 else 0.0
+        p_band_b_db = _band_power_db(f_psd, pxx_filt_b, band_low, band_high)
+        duel_metrics = {
+            "engine_b": engine_b,
+            "win_b": win_b,
+            "roughness_ratio_b": round(r_b / max(r_raw_tmp, 1e-15), 5),
+            "rms_change_b": round(float(np.sqrt(np.mean((y_filt_b - x_raw) ** 2))), 5),
+            "delay_est_s_b": round(delay_b, 3),
+            "delta_pb_b_db": round(p_band_b_db - p_band_raw_db, 3),
+            "scipy_max_abs_err_b": err_b,
+        }
+
+    # Roughness, RMS & Channel Correlation + Lag
     r_raw = float(np.std(np.diff(x_raw))) if n > 2 else 0.0
     r_filt = float(np.std(np.diff(y_filt))) if n > 2 else 0.0
     roughness_ratio = r_filt / max(r_raw, 1e-15)
@@ -483,13 +649,35 @@ def _run_signal_pipeline(params: Dict[str, str]) -> Dict[str, Any]:
 
     lag_s = 0.0
     peak_xcorr = 0.0
-    if sp_ref_val is not None and n > 20 and np.std(sp_ref_val) > 1e-9 and np.std(y_filt) > 1e-9:
+    corr_ab = 0.0
+    if n > 20 and np.std(x_b_raw) > 1e-9 and np.std(y_filt) > 1e-9:
         max_lag_s = min(120.0, 0.25 * (t[-1] - t[0]))
-        lag_s, peak_xcorr, _, _ = dsp.estimate_lag(y_filt, sp_ref_val, fs=fs, max_lag_s=max_lag_s, nonnegative_only=True)
+        lag_s, peak_xcorr, _, _ = dsp.estimate_lag(y_filt, x_b_raw, fs=fs, max_lag_s=max_lag_s, nonnegative_only=True)
+        corr_ab = float(np.corrcoef(y_filt, x_b_raw)[0, 1])
+
+    # Optional 2D STFT Spectrogram
+    stft_data = None
+    if params.get("compute_stft", "0") == "1" and n >= 64:
+        nseg_stft = min(128, max(32, int(2 ** math.floor(math.log2(max(32, n // 6))))))
+        f_stft, t_stft, Zxx = dsp.stft(y_filt, fs=fs, nperseg=nseg_stft, noverlap=int(nseg_stft * 0.75), win=spec_win)
+        if Zxx.shape[1] > 0:
+            power_db = 10.0 * np.log10(np.maximum(np.abs(Zxx) ** 2, 1e-16))
+            f_step = max(1, f_stft.size // 40)
+            t_step = max(1, t_stft.size // 64)
+            f_sub = f_stft[::f_step]
+            t_sub = t_stft[::t_step] + t[0]
+            grid = power_db[::f_step, ::t_step]
+            stft_data = {
+                "freqs": [round(float(v), 4) for v in f_sub],
+                "times": [round(float(v), 2) for v in t_sub],
+                "db_grid": [[round(float(val), 2) for val in row] for row in grid],
+                "db_min": round(float(np.min(grid)), 2),
+                "db_max": round(float(np.max(grid)), 2),
+            }
 
     # Anti-aliasing decimation comparison when inspecting 100 Hz UCI 322
     antialias_demo = None
-    if dataset == "uci322_100hz" and n >= 2000:
+    if params.get("dataset", "uci322_1hz") == "uci322_100hz" and n >= 2000:
         y1_direct = x_raw[::100]
         y10, _ = dsp.decimate_fir(x_raw, q=10, numtaps=61, win="hamming", cutoff_ratio=0.8)
         y1_aa, _ = dsp.decimate_fir(y10, q=10, numtaps=61, win="hamming", cutoff_ratio=0.8)
@@ -502,54 +690,246 @@ def _run_signal_pipeline(params: Dict[str, str]) -> Dict[str, Any]:
             "psd_2stage_fir_aa": [float(v) for v in p_aa],
         }
 
-    t_ds, raw_ds = _downsample_xy(t, x_raw, max_pts=900)
-    _, filt_ds = _downsample_xy(t, y_filt, max_pts=900)
-    _, dsg_ds = _downsample_xy(t, dy_sg, max_pts=900)
-    _, dfd_ds = _downsample_xy(t, dy_fd, max_pts=900)
-    sp_ds = _downsample_xy(t, sp_ref_val, max_pts=900)[1] if sp_ref_val is not None else None
+    # Moving Average M Trade-Off Table (5, 11, 21, 51, 101)
+    ma_tradeoff = []
+    for m_val in (5, 11, 21, 51, 101):
+        if m_val >= n - 2:
+            continue
+        h_m = dsp.moving_average_kernel(m_val)
+        y_m = dsp.lfilter(h_m, [1.0], x_raw)
+        r_m = float(np.std(np.diff(y_m))) if n > 2 else 0.0
+        ma_tradeoff.append({
+            "M": m_val,
+            "roughness_ratio": round(r_m / max(r_raw, 1e-15), 5),
+            "rms_diff": round(float(np.sqrt(np.mean((y_m - x_raw) ** 2))), 5),
+            "delay_samples": round(0.5 * (m_val - 1), 1),
+            "delay_s": round(0.5 * (m_val - 1) / fs, 3),
+        })
+
+    # Downsample traces cleanly for transport
+    t_ds, raw_ds = _downsample_xy(t, x_raw, max_pts=max_pts)
+    _, filt_ds = _downsample_xy(t, y_filt, max_pts=max_pts)
+    _, dsg_ds = _downsample_xy(t, dy_sg, max_pts=max_pts)
+    _, dfd_ds = _downsample_xy(t, dy_fd, max_pts=max_pts)
+    _, chb_ds = _downsample_xy(t, x_b_raw, max_pts=max_pts)
+    filtb_ds = _downsample_xy(t, y_filt_b, max_pts=max_pts)[1] if y_filt_b is not None else None
+    causala_ds = _downsample_xy(t, y_causal_a, max_pts=max_pts)[1] if y_causal_a is not None else None
 
     return {
         "meta": {
-            "dataset": dataset,
+            "dataset": params.get("dataset", "uci322_1hz"),
             "fs_hz": fs,
+            "nyquist_hz": nyq,
             "n_samples": int(n),
             "t_start": round(float(t[0]), 2),
             "t_end": round(float(t[-1]), 2),
-            "channel": f"ch{channel + 1}",
+            "channel": f"ch{sl['channel'] + 1}",
+            "channel_b": sl["sp_label"],
             "engine": engine,
-            "sp_label": sp_label,
-            **extra_info,
+            "sp_label": sl["sp_label"],
+            **sl["extra_info"],
         },
         "metrics": {
+            "mean": round(float(np.mean(y_filt)), 5),
+            "std": round(float(np.std(y_filt)), 5),
+            "min": round(float(np.min(y_filt)), 5),
+            "max": round(float(np.max(y_filt)), 5),
             "roughness_ratio": round(roughness_ratio, 5),
             "rms_change": round(rms_diff, 5),
             "delay_est_s": round(delay_est, 3),
             "xcorr_lag_s": round(lag_s, 3),
             "xcorr_peak": round(peak_xcorr, 4),
+            "corr_ab": round(corr_ab, 4),
             "bw99_raw_hz": round(bw99_raw, 5),
             "bw99_filt_hz": round(bw99_filt, 5),
             "peak_freq_hz": round(peak_freq, 5),
+            "band_low_hz": round(band_low, 5),
+            "band_high_hz": round(band_high, 5),
+            "p_band_raw_db": p_band_raw_db,
+            "p_band_filt_db": p_band_filt_db,
+            "delta_pb_db": delta_pb_db,
             "deriv_sg_vs_fd_rough_ratio": round(deriv_rough_ratio, 5),
             "scipy_max_abs_err": scipy_err,
         },
+        "duel_b": duel_metrics,
         "time_series": {
             "t": [round(float(v), 3) for v in t_ds],
             "raw": [round(float(v), 6) for v in raw_ds],
             "filtered": [round(float(v), 6) for v in filt_ds],
+            "filtered_b": [round(float(v), 6) for v in filtb_ds] if filtb_ds is not None else None,
+            "causal_a": [round(float(v), 6) for v in causala_ds] if causala_ds is not None else None,
+            "ch_b": [round(float(v), 6) for v in chb_ds],
             "dy_sg": [round(float(v), 6) for v in dsg_ds],
             "dy_fd": [round(float(v), 6) for v in dfd_ds],
-            "ref": [round(float(v), 4) for v in sp_ds] if sp_ds is not None else None,
+            "ref": [round(float(v), 4) for v in chb_ds],
         },
         "spectrum": {
+            "method": spec_method,
             "f_hz": [round(float(v), 5) for v in f_psd[:260]],
             "psd_raw": [float(v) for v in pxx_raw[:260]],
             "psd_filt": [float(v) for v in pxx_filt[:260]],
+            "psd_filt_b": [float(v) for v in pxx_filt_b[:260]] if pxx_filt_b is not None else None,
         },
         "freqz": {
             "f_hz": [round(float(v), 5) for v in f_hz_resp],
             "mag_db": [round(float(v), 2) for v in mag_db],
+            "phase_deg": [round(float(v), 2) for v in phase_deg],
+            "impulse_h": [round(float(v), 5) for v in impulse_h],
+            "step_s": [round(float(v), 5) for v in step_s],
         },
+        "stft": stft_data,
         "antialias_demo": antialias_demo,
+        "ma_tradeoff": ma_tradeoff,
+    }
+
+
+# =============================================================================
+# 16-SENSOR ARRAY, RADAR & PCA ANALYTICS
+# =============================================================================
+
+def _run_array_analysis(params: Dict[str, str]) -> Dict[str, Any]:
+    dataset = params.get("dataset", "uci308")
+    mixture = params.get("mixture", "ethylene_CO")
+    sample_idx = max(0, min(57, int(params.get("sample_idx", "2"))))
+
+    if dataset == "uci308":
+        ds = _get_uci308()
+        fs = 25.0
+        t_full = np.arange(ds["series"].shape[2], dtype=np.float64) / fs
+        t_start = max(0.0, float(params.get("t_start", "0")))
+        t_end = min(300.0, float(params.get("t_end", "300")))
+        if t_end <= t_start + 5.0:
+            t_start, t_end = 0.0, 300.0
+        mask = (t_full >= t_start) & (t_full <= t_end)
+        S_mat = ds["series"][sample_idx][:, mask].T  # shape (T_mask, 16)
+        title_ctx = f"UCI 308 · #{sample_idx} {ds['sample_meta'][sample_idx]['lab']} (exp {ds['sample_meta'][sample_idx]['exp']})"
+        cls308 = _build_uci308_classifier_cache()
+        pca_pts = [
+            {
+                "pc1": round(float(cls308["coords"][i, 0]), 3),
+                "pc2": round(float(cls308["coords"][i, 1]), 3),
+                "label": cls308["labels"][i],
+                "idx": i,
+                "highlight": i == sample_idx,
+            }
+            for i in range(len(cls308["labels"]))
+        ]
+        var_pct = cls308["var_pct"][:2]
+        loadings_pc1 = cls308["loadings_pc1"]
+        loadings_pc2 = cls308["loadings_pc2"]
+    else:
+        c1 = _get_uci322_1hz(mixture)
+        fs = 1.0
+        t_full = c1["time"]
+        t_start = max(float(t_full[0]), float(params.get("t_start", "14000")))
+        t_end = min(float(t_full[-1]), float(params.get("t_end", "16400")))
+        if t_end <= t_start + 60.0:
+            t_start, t_end = 14000.0, 16400.0
+        mask = (t_full >= t_start) & (t_full <= t_end)
+        S_mat = c1["conductance"][mask, :16].astype(np.float64, copy=True)
+        if "co" in mixture.lower():
+            S_mat[:, 1] = 0.0  # Neutralize damaged faulty ch2 for clean array PCA
+        title_ctx = f"UCI 322 (1 Hz) · {mixture} [{int(t_start)}..{int(t_end)} s]"
+
+        # Slice trajectory into 24 temporal sub-blocks for 2D PCA trajectory
+        n_blk = min(24, max(6, S_mat.shape[0] // 20))
+        chunks = np.array_split(S_mat, n_blk, axis=0)
+        blk_means = np.vstack([np.mean(c, axis=0) for c in chunks])
+        mu = np.mean(blk_means, axis=0)
+        sd = np.std(blk_means, axis=0)
+        sd[sd < 1e-12] = 1.0
+        Bz = (blk_means - mu) / sd
+        U, S_sv, Vt = np.linalg.svd(Bz, full_matrices=False)
+        eig = (S_sv ** 2) / max(1, Bz.shape[0] - 1)
+        vp = (eig / max(float(np.sum(eig)), 1e-12) * 100.0).tolist()
+        coords = U[:, :2] * S_sv[:2]
+        var_pct = [round(float(vp[0]), 2), round(float(vp[1] if len(vp) > 1 else 0.0), 2)]
+        loadings_pc1 = [round(float(v), 4) for v in Vt[0]]
+        loadings_pc2 = [round(float(v), 4) for v in (Vt[1] if Vt.shape[0] > 1 else np.zeros(16))]
+        pca_pts = [
+            {
+                "pc1": round(float(coords[i, 0]), 3),
+                "pc2": round(float(coords[i, 1] if coords.shape[1] > 1 else 0.0), 3),
+                "label": f"Seg {i+1}",
+                "idx": i,
+                "highlight": i == n_blk // 2,
+            }
+            for i in range(n_blk)
+        ]
+
+    T = S_mat.shape[0]
+    n_edge = max(3, int(0.15 * T))
+    sensor_names = [f"S{i+1}" for i in range(16)] if dataset == "uci308" else [f"ch{i+1}" for i in range(16)]
+
+    # Kinetic & Physical features across 16 sensors
+    kinetics = []
+    base_vec = np.zeros(16, dtype=np.float64)
+    peak_vec = np.zeros(16, dtype=np.float64)
+    final_vec = np.zeros(16, dtype=np.float64)
+    sg_w = min(15 if fs <= 5.0 else 31, T if T % 2 == 1 else max(5, T - 1))
+
+    for i in range(16):
+        col = S_mat[:, i]
+        base = float(np.median(col[:n_edge]))
+        fin = float(np.median(col[-n_edge:]))
+        idx_pk = int(np.argmax(np.abs(col - base)))
+        pk_val = float(col[idx_pk])
+        pk_delta = float(pk_val - base)
+        auc = float(np.sum(col - base) / fs)
+        if T >= 7:
+            dy = dsp.savgol_filter(col, sg_w, min(2, sg_w - 1), deriv=1, delta=1.0 / fs)
+            max_rate = float(np.max(np.abs(dy)))
+        else:
+            max_rate = 0.0
+        base_vec[i] = abs(base)
+        peak_vec[i] = abs(pk_val)
+        final_vec[i] = abs(fin)
+        kinetics.append({
+            "sensor": sensor_names[i],
+            "mean": round(float(np.mean(col)), 4),
+            "std": round(float(np.std(col)), 4),
+            "baseline": round(base, 4),
+            "peak": round(pk_val, 4),
+            "final": round(fin, 4),
+            "delta_peak": round(pk_delta, 4),
+            "auc": round(auc, 3),
+            "max_dydt": round(max_rate, 5),
+        })
+
+    # Polar Radar normalized [0..1] across global max so shape reveals dominant sensors
+    gmax = max(float(np.max(peak_vec)), float(np.max(base_vec)), float(np.max(final_vec)), 1e-9)
+    radar = {
+        "labels": sensor_names,
+        "baseline_15": [round(float(v / gmax), 4) for v in base_vec],
+        "peak": [round(float(v / gmax), 4) for v in peak_vec],
+        "final_15": [round(float(v / gmax), 4) for v in final_vec],
+    }
+
+    # 16x16 Pearson Correlation Matrix
+    sd_cols = np.std(S_mat, axis=0)
+    corr = np.eye(16, dtype=np.float64)
+    for r in range(16):
+        for c in range(r + 1, 16):
+            if sd_cols[r] > 1e-12 and sd_cols[c] > 1e-12:
+                val = float(np.corrcoef(S_mat[:, r], S_mat[:, c])[0, 1])
+                corr[r, c] = corr[c, r] = val if math.isfinite(val) else 0.0
+            else:
+                corr[r, c] = corr[c, r] = 0.0
+
+    dom_idx = int(np.argmax(np.abs([k["delta_peak"] for k in kinetics])))
+    return {
+        "title": title_ctx,
+        "dataset": dataset,
+        "n_samples": int(T),
+        "var_pct": var_pct,
+        "dominant_sensor": sensor_names[dom_idx],
+        "dominant_delta": kinetics[dom_idx]["delta_peak"],
+        "pca_points": pca_pts,
+        "loadings_pc1": loadings_pc1,
+        "loadings_pc2": loadings_pc2,
+        "radar": radar,
+        "corr_matrix": [[round(float(v), 3) for v in row] for row in corr],
+        "kinetics": kinetics,
     }
 
 
@@ -594,14 +974,13 @@ def _run_p1_simulation(params: Dict[str, str]) -> Dict[str, Any]:
         mask = (t >= t_start) & (t < t_start + 1000.0)
 
     t_seg = t[mask]
-    sp_seg = c1["setpoint"][mask]  # (T, 2): [c_X, c_E]
+    sp_seg = c1["setpoint"][mask]
     y_true = np.log(np.maximum(c1["conductance"][mask, raw_ch_idx], 1e-6))
 
-    # Exact Eq. (2) ZOH chamber filter in NumPy
     n_t = t_seg.size
     if use_chamber:
         nd = int(round(td))
-        sp_del = np.vstack([np.repeat(sp_seg[:1], nd, axis=0), sp_seg[:-nd]]) if nd > 0 and nd < n_t else sp_seg.copy()
+        sp_del = np.vstack([np.repeat(sp_seg[:1], nd, axis=0), sp_seg[:-nd]]) if 0 < nd < n_t else sp_seg.copy()
         a_c = math.exp(-1.0 / tau_c)
         c_ch = np.zeros_like(sp_del)
         c_ch[0] = sp_del[0]
@@ -610,7 +989,6 @@ def _run_p1_simulation(params: Dict[str, str]) -> Dict[str, Any]:
     else:
         c_ch = sp_seg.copy()
 
-    # Exact Eq. (3) explicit Euler integration
     y_eq = g0 + beta * np.log(np.maximum(1.0 + kX * np.maximum(c_ch[:, 0], 0.0) + kE * np.maximum(c_ch[:, 1], 0.0), 1e-6))
     y_sim = np.zeros_like(y_true)
     y_sim[0] = y_true[0]
@@ -660,12 +1038,76 @@ def _run_p1_simulation(params: Dict[str, str]) -> Dict[str, Any]:
 
 
 # =============================================================================
+# LIVE DSP UNIT TEST RUNNER & GNUPLOT SCRIPT GENERATOR
+# =============================================================================
+
+def _run_live_unit_tests() -> Dict[str, Any]:
+    from tests.test_dsp_vs_scipy import run_all as run_dsp_checks
+
+    t0 = time.perf_counter()
+    errs = run_dsp_checks()
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    rows = [
+        {
+            "id": idx + 1,
+            "name": name,
+            "max_abs_err": float(val),
+            "err_sci": f"{val:.3e}",
+            "status": "PASS",
+        }
+        for idx, (name, val) in enumerate(errs.items())
+    ]
+    return {
+        "total": len(rows),
+        "passed": len(rows),
+        "elapsed_ms": elapsed_ms,
+        "max_err_sci": f"{max(errs.values()):.3e}",
+        "tests": rows,
+    }
+
+
+def _generate_gnuplot_script(res: Dict[str, Any]) -> str:
+    m = res["meta"]
+    ts = res["time_series"]
+    lines = [
+        "# ============================================================================",
+        f"# EAS SPS PINN Command Studio — Gnuplot 5+ Script ({m['dataset']} / {m['channel']})",
+        f"# Fs = {m['fs_hz']} Hz | Engine A = {m['engine']} | Window = [{m['t_start']}, {m['t_end']}] s",
+        "# ============================================================================",
+        "set terminal pngcairo size 1280,720 enhanced font 'Segoe UI,10'",
+        f"set output 'eas_signal_{m['dataset']}_{m['channel']}.png'",
+        "set multiplot layout 2,1 title 'EAS SPS PINN Signal Analysis & Derivative Check'",
+        "set grid lt 1 lc rgb '#cbd5e1' lw 0.6",
+        "set key top right box opaque",
+        "$DATA << EOD",
+        "# time_s raw filter_a filter_b dy_savgol dy_fd",
+    ]
+    fb_arr = ts["filtered_b"] if ts["filtered_b"] is not None else ts["filtered"]
+    for i in range(len(ts["t"])):
+        lines.append(f"{ts['t'][i]} {ts['raw'][i]} {ts['filtered'][i]} {fb_arr[i]} {ts['dy_sg'][i]} {ts['dy_fd'][i]}")
+    lines.extend([
+        "EOD",
+        f"set title '{m['dataset']} ({m['channel']}) — Raw vs Filter A ({m['engine']})'",
+        "set xlabel 'Time (s)'",
+        f"set ylabel '{m.get('unit_label', 'Amplitude')}'",
+        "plot $DATA using 1:2 with lines lc rgb '#94a3b8' lw 1.2 title 'Raw', \\",
+        "     $DATA using 1:3 with lines lc rgb '#38bdf8' lw 2.0 title 'Filter A'",
+        "set title 'Bagian 1.4: Savitzky-Golay dy/dt vs Finite Difference'",
+        "set ylabel 'd/dt'",
+        "plot $DATA using 1:6 with lines lc rgb '#64748b' lw 1.0 title 'Finite Diff', \\",
+        "     $DATA using 1:5 with lines lc rgb '#f43f5e' lw 1.8 title 'Savitzky-Golay'",
+        "unset multiplot",
+    ])
+    return "\n".join(lines) + "\n"
+
+
+# =============================================================================
 # HTTP SERVER HANDLER
 # =============================================================================
 
 class DashboardHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
-        return  # Keep console clean
+        return
 
     def _send_json(self, obj: Any, status: int = 200) -> None:
         raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -693,7 +1135,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
 
         try:
-            if path == "/" or path == "/index.html":
+            if path in ("/", "/index.html"):
                 self._send_file(DASH_DIR / "index.html", "text/html; charset=utf-8")
                 return
 
@@ -709,14 +1151,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/overview":
                 p1 = _load_json_cached("results/part1_metrics.json")
                 p1_6 = _load_json_cached("results/part1_6_uci308_summary.json")
-                p2 = _load_json_cached("results/part2_metrics.json")
                 p2f = _load_json_cached("results/part2_frozen_params.json")
-                p3 = _load_json_cached("results/part3_results.json")
                 p3a = _load_json_cached("results/part3_analysis.json")
                 p4 = _load_json_cached("results/part4_results.json")
                 p4a = _load_json_cached("results/part4_analysis.json")
                 bonus = _load_json_cached("results/bonus_uci270_summary.json")
                 figs = sorted([f.name for f in FIGURES_DIR.glob("*.png")]) if FIGURES_DIR.exists() else []
+                uci308_samples = [
+                    {"idx": i, "exp": m["exp"], "lab": m["lab"], "gas": m["gas"]}
+                    for i, m in enumerate(_get_uci308()["sample_meta"])
+                ]
 
                 self._send_json({
                     "uptime_s": round(time.time() - BOOT_TS, 1),
@@ -765,6 +1209,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                             ],
                         },
                     },
+                    "uci308_samples": uci308_samples,
                     "kpis": {
                         "part1_uci322": {
                             "bw99_ch1_hz": p1.get("psd_99pct_bw", {}).get("ch1", {}).get("bw_99pct_hz"),
@@ -874,7 +1319,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     })
                     return
 
-                # uci322 timeline & phase/channel classifier
                 mixture = qs.get("mixture", "ethylene_CO")
                 c1 = _get_uci322_1hz(mixture)
                 p1 = _load_json_cached("results/part1_metrics.json")
@@ -887,7 +1331,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 for j in range(16):
                     col = cond[t >= 1200.0, j]
                     pct_bad = float(100.0 * np.mean(col <= 0.0))
-                    is_fault = ("co" in mixture.lower() and j == 1)
+                    is_fault = "co" in mixture.lower() and j == 1
                     ch_health.append({
                         "channel": f"ch{j+1}",
                         "status": "RUSAK (Excluded)" if is_fault else "VALID",
@@ -922,6 +1366,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(_run_signal_pipeline(qs))
                 return
 
+            if path == "/api/array_analysis":
+                self._send_json(_run_array_analysis(qs))
+                return
+
             if path == "/api/p1_simulate":
                 self._send_json(_run_p1_simulation(qs))
                 return
@@ -937,14 +1385,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 })
                 return
 
+            if path == "/api/run_tests":
+                self._send_json(_run_live_unit_tests())
+                return
+
             if path == "/api/export_csv":
-                res = _run_signal_pipeline(qs)
+                res = _run_signal_pipeline(qs, max_pts=4000)
                 ts = res["time_series"]
                 buf = io.StringIO()
                 writer = csv.writer(buf)
-                writer.writerow(["time_s", "raw", "filtered", "dy_savgol", "dy_finite_diff"])
+                has_b = ts["filtered_b"] is not None
+                writer.writerow(["time_s", "raw", "filter_a", *(["filter_b"] if has_b else []), "dy_savgol", "dy_finite_diff"])
                 for i in range(len(ts["t"])):
-                    writer.writerow([ts["t"][i], ts["raw"][i], ts["filtered"][i], ts["dy_sg"][i], ts["dy_fd"][i]])
+                    row = [ts["t"][i], ts["raw"][i], ts["filtered"][i]]
+                    if has_b:
+                        row.append(ts["filtered_b"][i])
+                    row.extend([ts["dy_sg"][i], ts["dy_fd"][i]])
+                    writer.writerow(row)
                 raw_csv = buf.getvalue().encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/csv; charset=utf-8")
@@ -954,13 +1411,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.wfile.write(raw_csv)
                 return
 
+            if path == "/api/export_gnuplot":
+                res = _run_signal_pipeline(qs, max_pts=1500)
+                gp_txt = _generate_gnuplot_script(res).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="eas_plot_{res["meta"]["dataset"]}_{res["meta"]["channel"]}.gp"')
+                self.send_header("Content-Length", str(len(gp_txt)))
+                self.end_headers()
+                self.wfile.write(gp_txt)
+                return
+
             self.send_error(404, f"Unknown endpoint: {path}")
         except Exception as exc:
             self._send_json({"error": str(exc)}, status=500)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="EAS SPS PINN Interactive Engineer Dashboard")
+    parser = argparse.ArgumentParser(description="EAS SPS PINN Interactive Engineer Command Studio")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8050)
     parser.add_argument("--no-browser", action="store_true")
@@ -968,7 +1436,7 @@ def main() -> None:
 
     server = ThreadingHTTPServer((args.host, args.port), DashboardHandler)
     url = f"http://{args.host}:{args.port}/"
-    print(f"EAS SPS PINN Engineer Dashboard running at {url}", flush=True)
+    print(f"EAS SPS PINN Command Studio running at {url}", flush=True)
     if not args.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:
