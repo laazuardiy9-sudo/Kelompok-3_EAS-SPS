@@ -1,23 +1,18 @@
-# EAS Sistem Pengolahan Sinyal (Ganjil 2026/2027) — Physics-Informed Neural Network (PINN) untuk Larik Sensor Gas
+# Physics-Informed Neural Network (PINN) untuk Sinyal Larik Sensor Gas dengan PyTorch
 
-Repositori proyek kelompok (3 anggota) untuk Tugas Evaluasi Akhir Semester (EAS) mata kuliah **Sistem Pengolahan Sinyal (SPS)**, Departemen Teknik Instrumentasi, Fakultas Vokasi, ITS.
-
-Patokan utama proyek mengacu pada spesifikasi **`EAS_SPS_Ganjil_2026-2027_PINN.pdf`** dengan tiga dataset publik UCI:
-1. **UCI 308 — Flow Modulation:** https://archive.ics.uci.edu/dataset/308/gas+sensor+array+under+flow+modulation (`doi:10.24432/C5BG7G`)
-2. **UCI 270 — Gas Sensor Array Drift (36 Bulan):** https://archive.ics.uci.edu/dataset/270/gas+sensor+array+drift+dataset (`doi:10.24432/C5MK6M`)
-3. **UCI 322 — Dynamic Gas Mixtures:** https://archive.ics.uci.edu/dataset/322/gas (`doi:10.24432/C5WP4C`)
+**Tugas Evaluasi Akhir Semester (EAS) — Sistem Pengolahan Sinyal (SPS)**  
+Departemen Teknik Instrumentasi • Fakultas Vokasi • Institut Teknologi Sepuluh Nopember (ITS)  
+Semester Ganjil 2026/2027 • Dosen Pengampu: **Ahmad Radhy, S.Si., M.Si.**
 
 ---
 
-## Pembagian Tugas Kelompok
+## Anggota Kelompok & Pembagian Tugas
 
-| Anggota / Akun GitHub | Dataset Utama | Folder Modul | Cakupan di PDF | Branch Disarankan |
-| :--- | :--- | :--- | :--- | :--- |
-| **`laazuardiy9-sudo`** *(Koordinator & Repo Lead)* | **#1 UCI 308** | `src/uci308_flow/` | Bagian 1.6, Bagian 4 (P3 PINN Autograd), DSP Inti (`enose_sps/`) | `feat/uci308-flow` |
-| **`okrioacee`** / **`panduardiansyah688-commits`** | **#2 UCI 270** | `src/uci270_drift/` | Bagian Bonus (B.1–B.3 Drift 36 Bulan) + Verifikasi/Laporan | `feat/uci270-drift` |
-| **`okrioacee`** / **`panduardiansyah688-commits`** | **#3 UCI 322** | `src/uci322_dynamic/` | Bagian 1.1–1.5, Bagian 2 (P1), Bagian 3 (P2) | `feat/uci322-dynamic` |
-
-> **Catatan Penting Presentasi:** Sesuai ketentuan PDF Bagian 7, **setiap anggota wajib memahami seluruh bagian (Bagian 1–4 & Bonus)** dan dapat menjelaskan bagian mana pun saat sesi tanya jawab presentasi. Karena bobot UCI 322 (~70–75% nilai inti) jauh lebih besar daripada UCI 270 (Bagian Bonus), pastikan koordinasi di branch/PR saling membantu untuk Bagian 3, figur, dan laporan akhir IEEE 12 halaman.
+| Nama Mahasiswa | NRP | GitHub | Dataset Utama | Cakupan Bagian EAS |
+| :--- | :---: | :--- | :--- | :--- |
+| **Muhammad Iqbal Lazuardi** *(Koordinator)* | `2042251073` | [`@laazuardiy9-sudo`](https://github.com/laazuardiy9-sudo) | **UCI 308** (Flow Modulation) | DSP Mandiri (`enose_sps`), Bagian 1.6, Bagian 4 (P3 Autograd), Dashboard |
+| **Oktorio Panca Darma** | `2042251094` | [`@okrioacee`](https://github.com/okrioacee) | **UCI 270** (Drift 36 Bulan) | Bagian Bonus (B.1–B.3 Kompensasi Drift), Kerangka Laporan IEEE |
+| **Pandu Arviansyah** | `2042251002` | [`@panduardiansyah688-commits`](https://github.com/panduardiansyah688-commits) | **UCI 322** (Dynamic Gas Mixtures) | Bagian 1.1–1.5, Bagian 2 (P1), Bagian 3 (P2), Kompilasi Laporan IEEE |
 
 ---
 
@@ -25,86 +20,111 @@ Patokan utama proyek mengacu pada spesifikasi **`EAS_SPS_Ganjil_2026-2027_PINN.p
 
 ```text
 eas-sps-pinn-enose/
-├── README.md
-├── CONTRIBUTING.md                 # Panduan workflow Git branch & PR kelompok
-├── requirements.txt                # numpy, scipy, torch>=2.2, matplotlib, pandas, scikit-learn, pytest
-├── .gitignore                      # Mengabaikan data/ (~600 MB UCI 322 tidak di-push ke GitHub)
-├── enose_sps/                      # Implementasi MANDIRI Materi 1–3 (tanpa SciPy di kode inti)
+├── README.md                       # Dokumentasi utama & panduan reproduksi 1-perintah
+├── LICENSE                         # Lisensi MIT
+├── CITATION.cff                    # Metadata sitasi GitHub
+├── requirements.txt                # Dependensi Python >= 3.10 & PyTorch >= 2.2
+├── .gitignore                      # Mengabaikan data/ (~600 MB raw UCI 322) & cache lokal
+│
+├── eas_data.py                     # [Kontrak Starter] Loader UCI 308/270/322, interpolasi 100 Hz, cache_322
+├── eas_physics.py                  # [Kontrak Starter] chamber_response (Pers. 2), MOXArray (Pers. 3 & 5), EMA
+├── eas_pinn.py                     # [Kontrak Starter] Runner CLI terpadu (--part 1|2|3|4|bonus|all), SEED=2026
+│
+├── enose_sps/                      # Implementasi MANDIRI Materi 1–3 (pure-NumPy, tanpa SciPy di inti)
 │   ├── __init__.py
-│   └── dsp.py                      # Konvolusi, SG, xcorr, DFT/FFT/Welch, FIR, Butterworth, filtfilt
-├── tests/
-│   └── test_dsp_vs_scipy.py        # Verifikasi galat maksimum enose_sps vs scipy.signal & numpy.fft
+│   └── dsp.py                      # Konvolusi, Savitzky-Golay, xcorr, DFT/FFT/Welch, FIR, Butterworth, filtfilt
+│
+├── src/                            # Implementasi modular per dataset
+│   ├── uci322_dynamic/             # Bagian 1.1–1.5, Bagian 2 (P1), Bagian 3 (P2)
+│   ├── uci308_flow/                # Bagian 1.6, Bagian 4 (P3 PINN Autograd)
+│   └── uci270_drift/               # Bagian Bonus (B.1–B.3 Drift 36 Bulan)
+│
+├── dashboard/                      # Studio Web Interaktif Engineer (zero web framework dependencies)
+│   ├── server.py                   # Backend REST API (klasifikasi, lab DSP, simulator P1, P2/P3/Bonus)
+│   ├── index.html                  # Antarmuka 5 tab analisis sinyal & klasifikasi dataset
+│   └── launch_windows.bat          # Peluncur cepat Windows
+│
 ├── scripts/
-│   └── download_datasets.py        # Unduh otomatis UCI 308, 270, 322 ke ./data/
-├── eas_data.py                     # Loader 3 dataset, interpolasi grid 100 Hz, cache_322 (1 Hz)
-├── eas_physics.py                  # chamber_response (Pers. 2), MOXArray (Pers. 3 & 5), EMA (4.4)
-├── eas_pinn.py                     # Entry point terpadu (--part 1|2|3|4|bonus|all), SEED=2026
-├── src/
-│   ├── uci308_flow/                # Bagian 1.6 & Bagian 4 (UCI 308)
-│   ├── uci270_drift/               # Bagian Bonus (UCI 270)
-│   └── uci322_dynamic/             # Bagian 1.1–1.5, Bagian 2, Bagian 3 (UCI 322)
-├── results/                        # Luaran JSON (part1_metrics.json .. part4_results.json) & figur/
-└── report/                         # Laporan PDF format IEEE dua kolom (maks 12 halaman)
+│   ├── download_datasets.py        # Pengunduh otomatis UCI 308, 270, 322 ke ./data/
+│   └── verify_all.py               # Skrip verifikasi terpadu (38 uji DSP + skema JSON + figur + PDF)
+│
+├── tests/
+│   ├── __init__.py
+│   └── test_dsp_vs_scipy.py        # 38 pengujian galat maksimum enose_sps.dsp vs scipy.signal & numpy.fft
+│
+├── docs/
+│   ├── CONTRIBUTING.md             # Panduan kolaborasi branch & Pull Request
+│   ├── EAS_RUBRIC_CHECKLIST.md     # Peta pemenuhan CPMK 1–5 & rubrik PDF
+│   └── REPORT_OUTLINE.md           # Alokasi halaman laporan IEEE 2 kolom
+│
+├── results/                        # Luaran JSON terverifikasi (Lampiran A) & 14 figur PNG
+│   ├── part1_metrics.json
+│   ├── part2_metrics.json
+│   ├── part3_results.json
+│   ├── part4_results.json
+│   ├── bonus_uci270_summary.json
+│   └── figures/                    # 14 figur analisis beresolusi tinggi (.png)
+│
+└── report/
+    ├── main.tex                    # Sumber LaTeX IEEEtran 2 kolom
+    └── main.pdf                    # Laporan final PDF (9 halaman, batas maks 12 halaman)
 ```
 
 ---
 
-## Cara Setup di Laptop Masing-Masing Anggota
+## Ringkasan Hasil Terverifikasi
 
-### 1. Clone Repositori & Pasang Dependensi
-Disarankan menggunakan Python $\ge 3.10$ dan PyTorch $\ge 2.2$:
+| Bagian / Modul | Temuan & Metrik Kunci | Berkas Luaran |
+| :--- | :--- | :--- |
+| **DSP Mandiri (`enose_sps.dsp`)** | **38/38 uji lulus** terhadap `scipy.signal` & `numpy.fft`: galat $\le 6{,}66 \times 10^{-16}$ (konvolusi, SG, Welch), $\le 1{,}24 \times 10^{-10}$ (Butterworth/`freqz`), $\le 6{,}33 \times 10^{-10}$ (`filtfilt`), $\le 1{,}90 \times 10^{-4}$ (desimasi 2 tahap). | [`tests/test_dsp_vs_scipy.py`](tests/test_dsp_vs_scipy.py) |
+| **Bagian 1 — Pra-pemrosesan** | **UCI 322:** `4.208.261` baris (`ethylene_CO`), `122.672` duplikat `dt=0`, `ch2` rusak (`19,83%` $\le 0$, spike `28.116,5`), redaman interferensi `39,99 Hz` sebesar `123,29 dB` via desimasi FIR 2 tahap (`galat = 3,64e-12` vs SciPy). **UCI 308:** $f_b = 0{,}07692\text{ Hz}$, rekonstruksi 13 siklus $A_{\text{lf}}$ ($r = 0{,}9971$) & $A_{\text{hf}}$ ($r = 0{,}9288$). | [`results/part1_metrics.json`](results/part1_metrics.json), [`results/part1_6_uci308_summary.json`](results/part1_6_uci308_summary.json) |
+| **Bagian 2 — P1 (UCI 322)** | Multiple shooting `[1200, 24000) s` di 15 kanal valid: rerata $R^2$ latih `0,8871`, uji *free-run* `1000 s` sebesar `0,7091` (`0,8828` pada 12 kanal non-drift, maks `0,9600` di `ch1`), lengkap dengan 3 studi ablasi (`symmetric`, `no_chamber`, `W`). | [`results/part2_metrics.json`](results/part2_metrics.json) |
+| **Bagian 3 — P2 (UCI 322)** | Grid `3 fraksi × 5 λ × 3 seed` (`2026–2028`) anti-leakage (80/20 + test terkunci): pada fraksi label `3%`, regularisasi fisika ($\lambda = 1$) menekan RMSE uji CO dari `166,29 ± 23,39 ppm` ($\lambda = 0$) menjadi `141,07 ± 8,45 ppm` ($R^2$: `-0,116` $\to$ `+0,210`). | [`results/part3_results.json`](results/part3_results.json) |
+| **Bagian 4 — P3 (UCI 308)** | `FourierNet` + `torch.autograd.grad` pada 3 kelas (`eth-1`, `ace-1`, `ace-0.1-eth-1`) mencapai $R^2 \in [0{,}9960;\, 0{,}9974]$ dengan median stabilitas $\tau_i$ **`CV = 0,1077`** serta validasi domain frekuensi di $f_b = 0{,}0768\text{ Hz}$. | [`results/part4_results.json`](results/part4_results.json) |
+| **Bagian Bonus — Drift (UCI 270)** | `τ(α=0,001) = 999,5` sampel berkorelasi tertinggi dengan $\Delta R$ ($|r|=0{,}933$). Decoder fisika berlabel batch 1–2 menurunkan *relative RMSE* agregat batch 3–10 dari `6,984` (Ridge) & `5,771` (MLP) menjadi **`0,783`**. | [`results/bonus_uci270_summary.json`](results/bonus_uci270_summary.json) |
 
+---
+
+## Panduan Menjalankan Ulang (Verifikasi Penilai / Engineer)
+
+### 1. Instalasi Lingkungan
 ```powershell
 git clone https://github.com/laazuardiy9-sudo/eas-sps-pinn-enose.git
 cd eas-sps-pinn-enose
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1       # Linux/macOS: source .venv/bin/activate
+.\.venv\Scripts\Activate.ps1              # Linux/macOS: source .venv/bin/activate
+pip install --default-timeout=300 torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 ```
 
-### 2. Verifikasi Implementasi DSP Mandiri (`enose_sps` vs SciPy)
+### 2. Verifikasi Cepat (Tanpa Perlu Unduh Dataset Besar)
 ```powershell
-python tests/test_dsp_vs_scipy.py
+python scripts/verify_all.py
+```
+Memeriksa kontrak impor `eas_data`/`eas_physics`/`eas_pinn`, 38 uji `enose_sps.dsp` vs SciPy, seluruh skema JSON Lampiran A, 14 figur PNG, dan `report/main.pdf`.
+
+### 3. Unduh Dataset UCI & Reproduksi Penuh per Bagian
+Data mentah UCI 322 ($\pm 600\text{ MB}$) diunduh ke `./data/` (atau arahkan lewat `$env:EAS_DATA`):
+```powershell
+python scripts/download_datasets.py      # Unduh uci308, uci270, dan uci322
+python eas_data.py                       # Cetak & verifikasi ukuran ketiga dataset
+python eas_pinn.py --part 1              # Bagian 1.1-1.6 (pra-pemrosesan & spektrum)
+python eas_pinn.py --part 2              # Bagian 2 (P1 identifikasi sistem ODE)
+python eas_pinn.py --part 3              # Bagian 3 (P2 masalah invers & grid 3 seed)
+python eas_pinn.py --part 4              # Bagian 4 (P3 PINN autograd UCI 308)
+python eas_pinn.py --part bonus          # Bagian Bonus (UCI 270 drift 36 bulan)
 ```
 
-### 3. Unduh Dataset UCI (Jangan di-commit ke GitHub!)
-Folder `data/` sudah masuk `.gitignore` karena berkas mentah UCI 322 berukuran $\pm 600\text{ MB}$ (melebihi batas 100 MB GitHub).
-
-```powershell
-# Unduh semua dataset (atau pilih salah satu: --only 308 / --only 270 / --only 322)
-python scripts/download_datasets.py
-
-# Opsional jika dataset diletakkan di folder lain:
-$env:EAS_DATA = "$PWD\data"        # Linux/macOS: export EAS_DATA="$PWD/data"
-
-# Verifikasi ukuran seluruh dataset
-python eas_data.py
-```
-
-### 4. Jalankan Pipeline per Bagian
-```powershell
-python eas_pinn.py --part 1
-python eas_pinn.py --part 2
-python eas_pinn.py --part 3
-python eas_pinn.py --part 4
-python eas_pinn.py --part bonus
-```
-
-### 5. Buka Dashboard Interaktif Engineer (`dashboard/server.py`)
-Menyediakan 5 studio analitik sesuai alur modul EAS: klasifikasi & audit 3 datasheet (UCI 308/270/322), Lab DSP mandiri (`enose_sps.dsp` + anti-aliasing + `xcorr` + verifikasi SciPy + ekspor CSV), simulator ODE P1 interaktif, studio P2/P3 PINN, serta analisis drift UCI 270 dan galeri 14 figur resmi.
+### 4. Buka Studio Dashboard Interaktif Engineer
 ```powershell
 python dashboard/server.py --port 8050
-# atau klik ganda BUKA_DASHBOARD.bat di Windows
+# Atau di Windows klik ganda: dashboard/launch_windows.bat
 ```
+Dashboard menyediakan **5 studio analitik**: (1) Klasifikasi & Audit 3 Datasheet (`LOO k-NN` UCI 308, Drift Ridge/PCA UCI 270, Audit Fase/Kanal UCI 322), (2) Lab DSP Mandiri `enose_sps.dsp` + verifikasi SciPy + Ekspor CSV, (3) Simulator ODE P1 Interaktif, (4) Studio Heatmap P2 & PINN Autograd P3, serta (5) Analisis Drift UCI 270 & Galeri 14 Figur Resmi.
 
 ---
 
-## Luaran yang Harus Dihasilkan
-
-1. **Berkas JSON di `results/`** sesuai skema Lampiran A PDF:
-   - `results/part1_metrics.json`
-   - `results/part2_metrics.json`
-   - `results/part3_results.json`
-   - `results/part4_results.json`
-2. **Seluruh figur wajib & tabel wajib** (Bagian 7 PDF) di `results/figures/` dan disematkan di `report/`.
-3. **Laporan PDF** maksimal **12 halaman** format IEEE dua kolom di luar lampiran (termasuk 1 paragraf deklarasi pemakaian alat bantu AI sesuai Bagian 10 PDF).
+## Sitasi Sumber Data Resmi
+- **UCI 322 (`doi:10.24432/C5WP4C`):** J. Fonollosa, S. Sheik, R. Huerta, and S. Marco, *"Reservoir computing compensates slow response of chemosensor arrays exposed to fast varying gas concentrations in continuous monitoring,"* *Sensors and Actuators B: Chemical*, vol. 215, pp. 618–629, 2015.
+- **UCI 308 (`doi:10.24432/C5BG7G`):** A. Ziyatdinov, J. Fonollosa, L. Fernández, A. Gutiérrez-Gálvez, S. Marco, and A. Perera, *"Bioinspired early detection through gas flow modulation in chemo-sensory systems,"* *Sensors and Actuators B: Chemical*, vol. 206, pp. 538–547, 2015.
+- **UCI 270 (`doi:10.24432/C5MK6M`):** A. Vergara, S. Vembu, T. Ayhan, M. A. Ryan, M. L. Homer, and R. Huerta, *"Chemical gas sensor drift compensation using classifier ensembles,"* *Sensors and Actuators B: Chemical*, vol. 166–167, pp. 320–329, 2012.

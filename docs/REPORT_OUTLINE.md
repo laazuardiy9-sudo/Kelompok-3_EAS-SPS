@@ -1,6 +1,6 @@
 # Panduan Penggabungan Laporan IEEE 2 Kolom (Maks. 12 Halaman)
 
-Berkas templat utama sudah disiapkan di [`report/main.tex`](main.tex) menggunakan `\documentclass[conference]{IEEEtran}`. Bagian **UCI 270 (Section V)** beserta tabel, persamaan, 3 figur PNG, dan Deklarasi AI sudah terisi lengkap dengan angka terverifikasi dari `results/bonus_uci270_summary.json`.
+Berkas templat utama sudah disiapkan di [`../report/main.tex`](../report/main.tex) menggunakan `\documentclass[conference]{IEEEtran}`. Bagian **UCI 270 (Section V)** beserta tabel, persamaan, 3 figur PNG, dan Deklarasi AI sudah terisi lengkap dengan angka terverifikasi dari `results/bonus_uci270_summary.json`.
 
 ## Alokasi Halaman (Target Total: 11–12 Halaman, di luar Lampiran)
 

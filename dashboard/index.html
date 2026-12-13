@@ -778,7 +778,7 @@ async function initOverview() {
     const d = data.datasets[c.key];
     return `<div class="card">
       <h2><span>${d.title}</span><span class="badge ${c.cls}">${c.badge}</span></h2>
-      <p class="sub"><strong>DOI:</strong> ${d.doi} · <strong>Fs:</strong> ${d.sampling_hz} Hz · ${d.sensors}</p>
+      <p class="sub"><strong>DOI:</strong> ${d.doi} · <strong>Fs:</strong> ${typeof d.sampling_hz === 'number' ? d.sampling_hz + ' Hz' : d.sampling_hz} · ${d.sensors}</p>
       <div style="font-size:0.8rem; margin-bottom:8px;"><strong>Ukuran:</strong> ${d.size_summary}</div>
       <ul style="margin:0; padding-left:18px; font-size:0.78rem; color:var(--muted);">
         ${d.quality_flags.map(q => `<li>${q}</li>`).join("")}

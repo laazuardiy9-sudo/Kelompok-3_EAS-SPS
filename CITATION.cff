@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+title: "Physics-Informed Neural Network (PINN) untuk Sinyal Larik Sensor Gas dengan PyTorch"
+message: "Repositori Tugas Evaluasi Akhir Semester (EAS) Sistem Pengolahan Sinyal, Teknik Instrumentasi ITS (Ganjil 2026/2027)."
+type: software
+authors:
+  - family-names: "Lazuardi"
+    given-names: "Muhammad Iqbal"
+    affiliation: "Departemen Teknik Instrumentasi, Fakultas Vokasi, Institut Teknologi Sepuluh Nopember (ITS)"
+  - family-names: "Darma"
+    given-names: "Oktorio Panca"
+    affiliation: "Departemen Teknik Instrumentasi, Fakultas Vokasi, Institut Teknologi Sepuluh Nopember (ITS)"
+  - family-names: "Arviansyah"
+    given-names: "Pandu"
+    affiliation: "Departemen Teknik Instrumentasi, Fakultas Vokasi, Institut Teknologi Sepuluh Nopember (ITS)"
+repository-code: "https://github.com/laazuardiy9-sudo/eas-sps-pinn-enose"
+license: MIT
+year: 2026
+keywords:
+  - physics-informed neural network
+  - digital signal processing
+  - electronic nose
+  - MOX gas sensors
+  - pytorch
