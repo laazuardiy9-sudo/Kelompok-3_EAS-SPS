@@ -1,0 +1,1267 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EAS SPS PINN — Engineer Signal & Dataset Studio</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --navy: #0f2942;
+      --navy-2: #1e3a5f;
+      --accent: #2563eb;
+      --accent-soft: #dbeafe;
+      --teal: #0f766e;
+      --teal-soft: #ccfbf1;
+      --warn: #b45309;
+      --warn-soft: #fef3c7;
+      --danger: #b91c1c;
+      --danger-soft: #fee2e2;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #cbd5e1;
+      --radius: 10px;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 4px 14px rgba(15, 23, 42, 0.04);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      background: linear-gradient(120deg, var(--navy) 0%, var(--navy-2) 100%);
+      color: #fff;
+      padding: 16px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
+    }
+    .brand h1 { margin: 0; font-size: 1.25rem; letter-spacing: 0.2px; }
+    .brand p { margin: 3px 0 0; font-size: 0.82rem; color: #cbd5e1; }
+    .header-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 11px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+      background: rgba(255,255,255,0.12); color: #f8fafc; border: 1px solid rgba(255,255,255,0.22);
+      text-decoration: none;
+    }
+    .pill.cta { background: #3b82f6; border-color: #60a5fa; }
+    .pill.cta:hover { background: #2563eb; }
+    nav.tabs {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0 24px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    nav.tabs button {
+      border: none; background: transparent; padding: 10px 13px;
+      font-size: 0.84rem; font-weight: 600; color: var(--muted);
+      cursor: pointer; border-bottom: 3px solid transparent; white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+    nav.tabs button:hover { color: var(--text); background: var(--surface-alt); }
+    nav.tabs button.active { color: var(--accent); border-bottom-color: var(--accent); background: #eff6ff; }
+    main { max-width: 1440px; margin: 0 auto; padding: 18px 24px 40px; }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .grid-sidebar { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
+    @media (max-width: 1080px) {
+      .grid-2, .grid-3, .grid-4, .grid-sidebar { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: var(--shadow);
+      margin-bottom: 16px;
+    }
+    .card h2 { margin: 0 0 8px; font-size: 1.03rem; color: var(--navy); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .card h3 { margin: 0 0 8px; font-size: 0.92rem; color: var(--navy-2); }
+    .sub { font-size: 0.82rem; color: var(--muted); margin: 0 0 12px; }
+    .kpi {
+      background: var(--surface-alt); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .kpi .k-lbl { font-size: 0.74rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; }
+    .kpi .k-val { font-size: 1.2rem; font-weight: 700; color: var(--navy); margin-top: 2px; font-family: ui-monospace, Consolas, monospace; }
+    .kpi .k-note { font-size: 0.75rem; color: var(--muted); margin-top: 2px; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.74rem; font-weight: 600;
+    }
+    .b-blue { background: var(--accent-soft); color: #1e40af; }
+    .b-teal { background: var(--teal-soft); color: #115e59; }
+    .b-warn { background: var(--warn-soft); color: #92400e; }
+    .b-red { background: var(--danger-soft); color: #991b1b; }
+    .ctrl-group { margin-bottom: 11px; }
+    .ctrl-group label { display: block; font-size: 0.79rem; font-weight: 600; color: var(--navy-2); margin-bottom: 4px; }
+    select, input[type="number"], input[type="range"] {
+      width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px;
+      font-size: 0.85rem; background: #fff; color: var(--text);
+    }
+    input[type="range"] { padding: 0; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 8px 13px; border-radius: 7px; font-size: 0.84rem; font-weight: 600;
+      border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer;
+    }
+    .btn:hover { background: #1d4ed8; }
+    .btn.secondary { background: #fff; color: var(--navy); border-color: var(--border); }
+    .btn.secondary:hover { background: var(--surface-alt); }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    canvas.plot {
+      width: 100%; height: 260px; display: block;
+      background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px;
+    }
+    canvas.plot-tall { height: 320px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+    th, td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+    th { background: var(--surface-alt); color: var(--navy); font-weight: 700; position: sticky; top: 0; }
+    .scroll-tbl { max-height: 300px; overflow: auto; border: 1px solid #e2e8f0; border-radius: 8px; }
+    .alert {
+      padding: 10px 12px; border-radius: 8px; font-size: 0.82rem; margin-bottom: 12px;
+      border-left: 4px solid var(--warn); background: var(--warn-soft); color: #78350f;
+    }
+    .alert.danger { border-left-color: var(--danger); background: var(--danger-soft); color: #7f1d1d; }
+    .alert.info { border-left-color: var(--accent); background: #eff6ff; color: #1e3a8a; }
+    .heatmap-cell {
+      text-align: center; font-family: ui-monospace, Consolas, monospace; font-weight: 600; cursor: pointer;
+      border-radius: 4px; padding: 6px 4px;
+    }
+    .fig-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+    .fig-card {
+      border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: #fff; cursor: pointer;
+      transition: transform 0.12s ease;
+    }
+    .fig-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+    .fig-card img { width: 100%; height: 185px; object-fit: contain; background: #fff; border-bottom: 1px solid #e2e8f0; }
+    .fig-card .cap { padding: 8px 10px; font-size: 0.78rem; font-weight: 600; color: var(--navy); }
+    #modalOverlay {
+      display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.82); z-index: 100;
+      align-items: center; justify-content: center; padding: 24px;
+    }
+    #modalOverlay.open { display: flex; }
+    #modalBox { background: #fff; border-radius: 10px; max-width: 92vw; max-height: 92vh; padding: 14px; overflow: auto; text-align: center; }
+    #modalBox img { max-width: 100%; max-height: 80vh; }
+    .mono { font-family: ui-monospace, Consolas, monospace; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <h1>EAS SPS — PINN &amp; Signal Analysis Studio</h1>
+    <p>Sistem Pengolahan Sinyal · Teknik Instrumentasi ITS · Acuan: <code>EAS_SPS_Ganjil_2026-2027_PINN.pdf</code></p>
+  </div>
+  <div class="header-actions">
+    <span class="pill" id="statusPill">Memuat data...</span>
+    <a class="pill cta" href="/report/main.pdf" target="_blank">Buka Laporan IEEE (PDF)</a>
+  </div>
+</header>
+
+<nav class="tabs" id="navTabs">
+  <button class="active" data-tab="tab1">1. Klasifikasi &amp; Audit Datasheet</button>
+  <button data-tab="tab2">2. Lab Sinyal DSP (Bagian 1)</button>
+  <button data-tab="tab3">3. P1: Identifikasi ODE (Bagian 2)</button>
+  <button data-tab="tab4">4. P2 &amp; P3: PINN Studio (Bagian 3 &amp; 4)</button>
+  <button data-tab="tab5">5. Bonus Drift UCI 270 &amp; Galeri EAS</button>
+</nav>
+
+<main>
+  <!-- ===================================================================== -->
+  <!-- TAB 1: KLASIFIKASI & AUDIT 3 DATASHEET                                -->
+  <!-- ===================================================================== -->
+  <section id="tab1" class="tab-pane active">
+    <div class="grid-3" id="datasetCards"></div>
+
+    <div class="card">
+      <h2>
+        <span>Studio Klasifikasi &amp; Audit Datasheet Interaktif</span>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <label for="clsDatasetSel" style="font-size:0.82rem; font-weight:600;">Pilih Datasheet:</label>
+          <select id="clsDatasetSel" style="width:auto;">
+            <option value="uci308">#1 UCI 308 — Klasifikasi 12 Kelas Flow Modulation</option>
+            <option value="uci270">#2 UCI 270 — Klasifikasi 6 Gas &amp; Drift 10 Batch</option>
+            <option value="uci322">#3 UCI 322 — Audit Fase, Kanal Rusak &amp; Set Point</option>
+          </select>
+        </div>
+      </h2>
+      <p class="sub">Alat bantu engineer untuk mengklasifikasikan kelas gas, memetakan klaster PCA (SVD), serta mendeteksi anomali kualitas data sebelum pemodelan PINN.</p>
+      <div id="clsContent">Memuat modul klasifikasi...</div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- TAB 2: INTERACTIVE SIGNAL DSP LAB (BAGIAN 1 - enose_sps.dsp)          -->
+  <!-- ===================================================================== -->
+  <section id="tab2" class="tab-pane">
+    <div class="grid-sidebar">
+      <div class="card">
+        <h2>Kontrol DSP Mandiri</h2>
+        <p class="sub">100% pure-NumPy <code>enose_sps.dsp</code> + verifikasi galat SciPy.</p>
+
+        <div class="ctrl-group">
+          <label>Dataset &amp; Laju Cuplik</label>
+          <select id="dspDataset">
+            <option value="uci322_1hz">UCI 322 (1 Hz Anti-Aliased Cache)</option>
+            <option value="uci322_100hz">UCI 322 (100 Hz Raw 2000s — Cek 40 Hz &amp; Jitter)</option>
+            <option value="uci308">UCI 308 (25 Hz Flow Modulation)</option>
+          </select>
+        </div>
+        <div class="ctrl-group" id="grpMixture">
+          <label>Campuran UCI 322</label>
+          <select id="dspMixture">
+            <option value="ethylene_CO">ethylene_CO (ch2 rusak!)</option>
+            <option value="ethylene_methane">ethylene_methane</option>
+          </select>
+        </div>
+        <div class="ctrl-group" id="grpSample308" style="display:none;">
+          <label>Indeks Pengukuran UCI 308 (0..57)</label>
+          <input type="number" id="dspSampleIdx" value="2" min="0" max="57" />
+        </div>
+        <div class="grid-2">
+          <div class="ctrl-group">
+            <label>Kanal Sensor (0..15)</label>
+            <select id="dspChannel"></select>
+          </div>
+          <div class="ctrl-group" id="grpUnit">
+            <label>Satuan (§3.1.5)</label>
+            <select id="dspUnit">
+              <option value="conductance">Konduktansi S_i</option>
+              <option value="resistance_kohm">Resistansi 40000/S_i (kOhm)</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="ctrl-group">
+            <label>t_start (s)</label>
+            <input type="number" id="dspTStart" value="14000" />
+          </div>
+          <div class="ctrl-group">
+            <label>t_end (s)</label>
+            <input type="number" id="dspTEnd" value="15600" />
+          </div>
+        </div>
+        <hr style="border:none; border-top:1px solid var(--border); margin:10px 0;" />
+        <div class="ctrl-group">
+          <label>Mesin Filter / Turunan (Materi 1–3)</label>
+          <select id="dspEngine">
+            <option value="savgol">Savitzky-Golay (Smooth / d1 / d2)</option>
+            <option value="butter">Butterworth IIR (Bilinear + Prewarp)</option>
+            <option value="fir">FIR Metode Jendela (Windowed Sinc)</option>
+            <option value="ma">Moving Average (Konvolusi)</option>
+            <option value="gaussian">Gaussian Kernel</option>
+            <option value="median">Median Filter (Buang Spike)</option>
+            <option value="hampel">Hampel Filter (MAD Outlier)</option>
+            <option value="none">Tanpa Filter (Raw)</option>
+          </select>
+        </div>
+        <div class="grid-2">
+          <div class="ctrl-group">
+            <label>Window / Taps (ganjil)</label>
+            <input type="number" id="dspWin" value="15" min="3" max="151" step="2" />
+          </div>
+          <div class="ctrl-group">
+            <label>Orde Polinom / Butter</label>
+            <input type="number" id="dspOrder" value="3" min="1" max="6" />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="ctrl-group">
+            <label>Jenis Filter</label>
+            <select id="dspKind">
+              <option value="lowpass">Lowpass</option>
+              <option value="highpass">Highpass</option>
+              <option value="bandpass">Bandpass</option>
+            </select>
+          </div>
+          <div class="ctrl-group">
+            <label>Cutoff f_c (Hz)</label>
+            <input type="number" id="dspCutoff" value="0.05" step="0.01" min="0.001" />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="ctrl-group">
+            <label>Orde Turunan SG</label>
+            <select id="dspDeriv">
+              <option value="0">0 (Halus)</option>
+              <option value="1">1 (dy/dt)</option>
+              <option value="2">2 (d2y/dt2)</option>
+            </select>
+          </div>
+          <div class="ctrl-group">
+            <label>Fasa / Jendela Spektrum</label>
+            <select id="dspZeroPhase">
+              <option value="1">Zero-Phase (filtfilt)</option>
+              <option value="0">Causal (lfilter)</option>
+            </select>
+          </div>
+        </div>
+        <div class="ctrl-group">
+          <label>Jendela Spektrum Welch / FIR</label>
+          <select id="dspSpecWin">
+            <option value="hann">Hann</option>
+            <option value="hamming">Hamming</option>
+            <option value="blackman">Blackman</option>
+            <option value="rect">Rectangular</option>
+          </select>
+        </div>
+        <div class="btn-row">
+          <button class="btn" id="btnRunDsp">Jalankan Analisis DSP</button>
+          <button class="btn secondary" id="btnExportCsv">Ekspor CSV</button>
+        </div>
+        <div class="btn-row">
+          <button class="btn secondary" style="font-size:0.75rem;" onclick="applyDspPreset('uci322_zoom')">Preset 1: Zoom 322 (1 Hz)</button>
+          <button class="btn secondary" style="font-size:0.75rem;" onclick="applyDspPreset('uci322_40hz')">Preset 2: Cek 40 Hz &amp; AA</button>
+          <button class="btn secondary" style="font-size:0.75rem;" onclick="applyDspPreset('uci308_fb')">Preset 3: Napas 308 (0.075 Hz)</button>
+        </div>
+      </div>
+
+      <div>
+        <div id="dspWarning" class="alert danger" style="display:none;"></div>
+        <div class="grid-4" style="margin-bottom:14px;" id="dspKpis"></div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3>Domain Waktu: Raw vs Terfilter (+ Referensi)</h3>
+            <canvas id="cvDspTime" class="plot"></canvas>
+          </div>
+          <div class="card">
+            <h3>PSD Welch (Skala Log) — Raw vs Terfilter</h3>
+            <canvas id="cvDspPsd" class="plot"></canvas>
+          </div>
+          <div class="card">
+            <h3>Bagian 1.4: Turunan Savitzky-Golay vs Beda Hingga</h3>
+            <canvas id="cvDspDeriv" class="plot"></canvas>
+          </div>
+          <div class="card">
+            <h3 id="ttlFreqzOrAA">Respons Magnitudo Filter |H(f)| dB</h3>
+            <canvas id="cvDspFreqz" class="plot"></canvas>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- TAB 3: P1 SYSTEM IDENTIFICATION & ODE EXPLORER                        -->
+  <!-- ===================================================================== -->
+  <section id="tab3" class="tab-pane">
+    <div class="grid-sidebar">
+      <div class="card">
+        <h2>Simulator ODE P1 (§4.1–4.2)</h2>
+        <p class="sub">Eksplorasi Pers. (2) <code>chamber_response</code> &amp; Pers. (3) <code>MOXArray.simulate</code> di rentang uji <code>[24000, akhir] s</code>.</p>
+        <div class="ctrl-group">
+          <label>Kanal Sensor UCI 322 (15 Valid)</label>
+          <select id="p1Channel"></select>
+        </div>
+        <div class="ctrl-group">
+          <label>Mulai Jendela Uji (s)</label>
+          <input type="number" id="p1TStart" value="24000" min="1200" max="40000" step="500" />
+        </div>
+        <div class="ctrl-group">
+          <label>Konstanta Waktu Chamber tau_c (s) [V/Q = 12s]: <span id="lblTauC" class="mono">12</span></label>
+          <input type="range" id="p1TauC" min="1" max="40" step="0.5" value="12" />
+        </div>
+        <div class="ctrl-group">
+          <label>Tunda Transport t_d (s): <span id="lblTd" class="mono">10</span></label>
+          <input type="range" id="p1Td" min="0" max="30" step="1" value="10" />
+        </div>
+        <div class="ctrl-group">
+          <label>Pakai Model Chamber (Ablasi 2.4b)</label>
+          <select id="p1UseChamber">
+            <option value="1">Dengan Chamber (Pers. 2)</option>
+            <option value="0">Tanpa Chamber (Langsung Setpoint)</option>
+          </select>
+        </div>
+        <div class="ctrl-group">
+          <label>Dinamika Konstanta Waktu (Ablasi 2.4a)</label>
+          <select id="p1Asym">
+            <option value="1">Asimetris (tau+ != tau-)</option>
+            <option value="0">Simetris (tau- = tau+)</option>
+          </select>
+        </div>
+        <button class="btn" id="btnRunP1" style="width:100%;">Simulasikan 1000 s Uji</button>
+        <div id="p1ParamBox" style="margin-top:12px; font-size:0.79rem; color:var(--muted);"></div>
+      </div>
+
+      <div>
+        <div class="grid-4" style="margin-bottom:14px;" id="p1Kpis"></div>
+        <div class="card">
+          <h3>Free-Run 1000 s pada Rentang Uji: Terukur ln(G_i) vs Simulasi ODE &amp; Konsentrasi Chamber</h3>
+          <canvas id="cvP1Sim" class="plot plot-tall"></canvas>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <h3>R^2 Latih vs Uji per 15 Sensor (ch2 Rusak Dieksklusi)</h3>
+            <canvas id="cvP1R2" class="plot"></canvas>
+          </div>
+          <div class="card">
+            <h3>Tabel Ablasi Bagian 2.4 &amp; Diagnosis Sensor R^2 Rendah</h3>
+            <div id="p1AblationBox"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- TAB 4: P2 & P3 PINN STUDIO                                            -->
+  <!-- ===================================================================== -->
+  <section id="tab4" class="tab-pane">
+    <div class="card">
+      <h2>
+        <span>Bagian 3 — P2: Masalah Balik Estimasi Konsentrasi UCI 322 (3 Fraksi &times; 5 &lambda; &times; 3 Seed)</span>
+        <select id="p2MetricSel" style="width:auto;">
+          <option value="rmse_co">Metrik: RMSE CO (ppm)</option>
+          <option value="rmse_eth">Metrik: RMSE C2H4 (ppm)</option>
+          <option value="r2_co">Metrik: R^2 CO</option>
+          <option value="r2_eth">Metrik: R^2 C2H4</option>
+        </select>
+      </h2>
+      <p class="sub">Evaluasi ketat pada blok uji <code>[24000, akhir] s</code> (pembagian 80/20 anti-leakage di data latih). Bandingkan terhadap baseline <code>physics_only</code> dan jaringan data-saja (<code>&lambda;=0</code>).</p>
+      <div class="grid-2">
+        <div id="p3HeatmapWrap"></div>
+        <div>
+          <canvas id="cvP3Tradeoff" class="plot"></canvas>
+          <div id="p3Insights" class="alert info" style="margin-top:10px;"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Bagian 4 — P3: PINN Waktu-Kontinu (<code>torch.autograd</code>) pada UCI 308</h2>
+      <p class="sub">Dekomposisi masukan laten bersama <code>u(t) &ge; 0</code>, kendala <code>max(u)=1</code> &amp; <code>&tau;_i &ge; &tau;_min</code>, validasi domain frekuensi di <code>f_b = 0.0768 Hz</code>, serta stabilitas antar 3 kelas gas berbeda.</p>
+      <div class="grid-4" style="margin-bottom:14px;" id="p4Kpis"></div>
+      <div class="grid-2">
+        <div>
+          <h3>Validasi Frekuensi: Terukur vs Kurva Teori Orde-1</h3>
+          <canvas id="cvP4Freq" class="plot"></canvas>
+        </div>
+        <div>
+          <h3>Stabilitas Konstanta Waktu &tau;_i &amp; CV Antar 3 Kelas</h3>
+          <canvas id="cvP4Tau" class="plot"></canvas>
+        </div>
+      </div>
+      <div class="scroll-tbl" style="margin-top:12px;" id="p4TableWrap"></div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- TAB 5: BONUS UCI 270 & GALERI EAS                                     -->
+  <!-- ===================================================================== -->
+  <section id="tab5" class="tab-pane">
+    <div class="card">
+      <h2>Bagian Bonus — Analisis Drift 36 Bulan UCI 270 (Batch 1–10, Tanpa Label Batch 3–10)</h2>
+      <p class="sub">Konstanta waktu EMA <code>&tau;(&alpha;)</code> dan perbandingan <em>Relative RMSE</em> antara Data-Ridge, Data-MLP, dan Physics Decoder <code>ln(&Delta;R_s) = &alpha;_s + &delta;_s(b) + &beta;_s ln(c_hat)</code>.</p>
+      <div class="grid-4" style="margin-bottom:14px;" id="bonusKpis"></div>
+      <div class="grid-2">
+        <div>
+          <h3>Relative RMSE per Batch (B1–B10, Skala Log)</h3>
+          <canvas id="cvBonusRmse" class="plot"></canvas>
+        </div>
+        <div class="scroll-tbl" id="bonusTableWrap"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Galeri 14 Figur Resmi &amp; Verifikasi Rubrik EAS PDF</h2>
+      <p class="sub">Klik gambar untuk memperbesar saat presentasi. Seluruh figur dihasilkan langsung oleh kode di repositori ini.</p>
+      <div class="fig-grid" id="figGallery"></div>
+    </div>
+  </section>
+</main>
+
+<div id="modalOverlay" onclick="this.classList.remove('open')">
+  <div id="modalBox" onclick="event.stopPropagation()">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <strong id="modalTitle">Figur</strong>
+      <button class="btn secondary" onclick="document.getElementById('modalOverlay').classList.remove('open')">Tutup</button>
+    </div>
+    <img id="modalImg" src="" alt="Preview" />
+  </div>
+</div>
+
+<script>
+// ============================================================================
+// UTILITAS CANVAS PLOT RINGAN (TANPA DEPENDENSI EKSTERNAL)
+// ============================================================================
+function prepCanvas(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(320, Math.floor(rect.width));
+  const h = Math.max(200, Math.floor(rect.height));
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, w, h);
+  return { ctx, w, h };
+}
+
+function drawLines(canvas, seriesList, opts = {}) {
+  const { ctx, w, h } = prepCanvas(canvas);
+  const pad = { l: 56, r: 18, t: 22, b: 32 };
+  const pw = w - pad.l - pad.r;
+  const ph = h - pad.t - pad.b;
+
+  let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+  for (const s of seriesList) {
+    if (!s.x || !s.y || !s.x.length) continue;
+    for (let i = 0; i < s.x.length; i++) {
+      const xv = s.x[i], yv = s.y[i];
+      if (!Number.isFinite(xv) || !Number.isFinite(yv)) continue;
+      if (xv < xmin) xmin = xv;
+      if (xv > xmax) xmax = xv;
+      if (yv < ymin) ymin = yv;
+      if (yv > ymax) ymax = yv;
+    }
+  }
+  if (!Number.isFinite(xmin)) return;
+  if (opts.ymin !== undefined) ymin = opts.ymin;
+  if (opts.ymax !== undefined) ymax = opts.ymax;
+  if (xmax <= xmin) xmax = xmin + 1;
+  if (ymax <= ymin) ymax = ymin + 1;
+  const ypad = (ymax - ymin) * 0.06;
+  if (opts.ymin === undefined) ymin -= ypad;
+  if (opts.ymax === undefined) ymax += ypad;
+
+  const mapX = x => pad.l + ((x - xmin) / (xmax - xmin)) * pw;
+  const mapY = y => pad.t + ph - ((y - ymin) / (ymax - ymin)) * ph;
+
+  // Grid & axes
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.lineWidth = 1;
+  ctx.font = "11px ui-monospace, Consolas, monospace";
+  ctx.fillStyle = "#475569";
+  for (let g = 0; g <= 4; g++) {
+    const gy = pad.t + (ph * g) / 4;
+    const val = ymax - ((ymax - ymin) * g) / 4;
+    ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + pw, gy); ctx.stroke();
+    ctx.textAlign = "right";
+    ctx.fillText(Math.abs(val) >= 100 || Math.abs(val) < 0.01 ? val.toExponential(1) : val.toFixed(2), pad.l - 6, gy + 4);
+  }
+  for (let g = 0; g <= 4; g++) {
+    const gx = pad.l + (pw * g) / 4;
+    const xval = xmin + ((xmax - xmin) * g) / 4;
+    ctx.beginPath(); ctx.moveTo(gx, pad.t); ctx.lineTo(gx, pad.t + ph); ctx.stroke();
+    ctx.textAlign = "center";
+    ctx.fillText(Math.abs(xval) >= 1000 ? xval.toFixed(0) : xval.toFixed(2).replace(/\.00$/, ""), gx, pad.t + ph + 16);
+  }
+
+  // Vertical markers
+  if (opts.vlines) {
+    for (const vl of opts.vlines) {
+      if (vl.x >= xmin && vl.x <= xmax) {
+        const vx = mapX(vl.x);
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = vl.color || "#dc2626";
+        ctx.beginPath(); ctx.moveTo(vx, pad.t); ctx.lineTo(vx, pad.t + ph); ctx.stroke();
+        ctx.fillStyle = vl.color || "#dc2626";
+        ctx.textAlign = "left";
+        ctx.fillText(vl.label || "", Math.min(vx + 4, pad.l + pw - 80), pad.t + 12);
+        ctx.restore();
+      }
+    }
+  }
+
+  // Curves
+  for (const s of seriesList) {
+    if (!s.x || !s.y || !s.x.length) continue;
+    ctx.save();
+    ctx.strokeStyle = s.color || "#2563eb";
+    ctx.lineWidth = s.width || 1.6;
+    if (s.dash) ctx.setLineDash(s.dash);
+    ctx.beginPath();
+    let started = false;
+    for (let i = 0; i < s.x.length; i++) {
+      const xv = s.x[i], yv = s.y[i];
+      if (!Number.isFinite(xv) || !Number.isFinite(yv)) continue;
+      const px = mapX(xv), py = mapY(yv);
+      if (!started) { ctx.moveTo(px, py); started = true; } else { ctx.lineTo(px, py); }
+    }
+    ctx.stroke();
+    if (s.points) {
+      ctx.fillStyle = s.color || "#2563eb";
+      for (let i = 0; i < s.x.length; i++) {
+        ctx.beginPath(); ctx.arc(mapX(s.x[i]), mapY(s.y[i]), 3.5, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  // Legend
+  let lx = pad.l + 8;
+  ctx.font = "11px Segoe UI, sans-serif";
+  for (const s of seriesList) {
+    if (!s.label) continue;
+    ctx.fillStyle = s.color || "#2563eb";
+    ctx.fillRect(lx, 6, 12, 4);
+    ctx.fillStyle = "#0f172a";
+    ctx.textAlign = "left";
+    ctx.fillText(s.label, lx + 16, 12);
+    lx += ctx.measureText(s.label).width + 30;
+  }
+  if (opts.xlabel) {
+    ctx.fillStyle = "#475569"; ctx.textAlign = "center";
+    ctx.fillText(opts.xlabel, pad.l + pw / 2, h - 4);
+  }
+}
+
+function drawBars(canvas, labels, seriesList, opts = {}) {
+  const { ctx, w, h } = prepCanvas(canvas);
+  const pad = { l: 50, r: 14, t: 24, b: 36 };
+  const pw = w - pad.l - pad.r;
+  const ph = h - pad.t - pad.b;
+  let ymin = opts.ymin !== undefined ? opts.ymin : 0;
+  let ymax = opts.ymax !== undefined ? opts.ymax : -Infinity;
+  for (const s of seriesList) {
+    for (const v of s.values) {
+      if (v < ymin) ymin = v;
+      if (v > ymax) ymax = v;
+    }
+  }
+  if (ymax <= ymin) ymax = ymin + 1;
+  const mapY = v => pad.t + ph - ((v - ymin) / (ymax - ymin)) * ph;
+
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.font = "11px ui-monospace, Consolas, monospace";
+  ctx.fillStyle = "#475569";
+  for (let g = 0; g <= 4; g++) {
+    const gy = pad.t + (ph * g) / 4;
+    const val = ymax - ((ymax - ymin) * g) / 4;
+    ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + pw, gy); ctx.stroke();
+    ctx.textAlign = "right";
+    ctx.fillText(val.toFixed(2), pad.l - 5, gy + 4);
+  }
+
+  const n = labels.length;
+  const m = seriesList.length;
+  const grpW = pw / Math.max(1, n);
+  const barW = Math.max(3, (grpW * 0.72) / m);
+  const y0 = mapY(Math.max(ymin, 0));
+
+  for (let i = 0; i < n; i++) {
+    const x0 = pad.l + i * grpW + grpW * 0.14;
+    for (let j = 0; j < m; j++) {
+      const val = seriesList[j].values[i];
+      const yv = mapY(val);
+      ctx.fillStyle = seriesList[j].color;
+      ctx.fillRect(x0 + j * barW, Math.min(yv, y0), barW - 1, Math.abs(y0 - yv));
+    }
+    ctx.fillStyle = "#334155";
+    ctx.textAlign = "center";
+    ctx.fillText(labels[i], pad.l + (i + 0.5) * grpW, pad.t + ph + 15);
+  }
+  let lx = pad.l + 6;
+  ctx.font = "11px Segoe UI, sans-serif";
+  for (const s of seriesList) {
+    ctx.fillStyle = s.color; ctx.fillRect(lx, 6, 10, 10);
+    ctx.fillStyle = "#0f172a"; ctx.textAlign = "left";
+    ctx.fillText(s.label, lx + 14, 15);
+    lx += ctx.measureText(s.label).width + 26;
+  }
+}
+
+function drawScatter(canvas, pts, opts = {}) {
+  const { ctx, w, h } = prepCanvas(canvas);
+  const pad = { l: 48, r: 16, t: 20, b: 30 };
+  const pw = w - pad.l - pad.r;
+  const ph = h - pad.t - pad.b;
+  let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+  for (const p of pts) {
+    if (p.x < xmin) xmin = p.x; if (p.x > xmax) xmax = p.x;
+    if (p.y < ymin) ymin = p.y; if (p.y > ymax) ymax = p.y;
+  }
+  const dx = (xmax - xmin) * 0.08 || 1, dy = (ymax - ymin) * 0.08 || 1;
+  xmin -= dx; xmax += dx; ymin -= dy; ymax += dy;
+  const mapX = x => pad.l + ((x - xmin) / (xmax - xmin)) * pw;
+  const mapY = y => pad.t + ph - ((y - ymin) / (ymax - ymin)) * ph;
+
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.beginPath(); ctx.rect(pad.l, pad.t, pw, ph); ctx.stroke();
+
+  if (opts.theoryCurve) {
+    ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 2; ctx.beginPath();
+    opts.theoryCurve.forEach((pt, idx) => {
+      const px = mapX(pt.x), py = mapY(pt.y);
+      if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+  }
+
+  for (const p of pts) {
+    ctx.beginPath();
+    ctx.arc(mapX(p.x), mapY(p.y), p.r || 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = p.color || "#2563eb";
+    ctx.globalAlpha = p.alpha || 0.85;
+    ctx.fill();
+    ctx.globalAlpha = 1.0;
+    if (p.highlight) {
+      ctx.lineWidth = 2.5; ctx.strokeStyle = "#0f172a"; ctx.stroke();
+    }
+    if (p.text) {
+      ctx.fillStyle = "#0f172a"; ctx.font = "bold 10px sans-serif";
+      ctx.fillText(p.text, mapX(p.x) + 6, mapY(p.y) - 4);
+    }
+  }
+  ctx.fillStyle = "#475569"; ctx.font = "11px monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(opts.xlabel || "PC1", pad.l + pw / 2, h - 6);
+}
+
+// ============================================================================
+// NAVIGATION & INITIALIZATION
+// ============================================================================
+document.querySelectorAll("#navTabs button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#navTabs button").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById(btn.dataset.tab).classList.add("active");
+    if (btn.dataset.tab === "tab2" && !window._dspLoaded) runDspLab();
+    if (btn.dataset.tab === "tab3" && !window._p1Loaded) runP1Sim();
+    if (btn.dataset.tab === "tab4" && !window._pinnLoaded) loadPinnTab();
+    if (btn.dataset.tab === "tab5" && !window._bonusLoaded) loadBonusTab();
+  });
+});
+
+const PALETTE = ["#2563eb","#dc2626","#059669","#d97706","#7c3aed","#0891b2","#db2777","#65a30d","#ea580c","#4f46e5","#0d9488","#be123c"];
+
+function populateChannelSelects() {
+  const selDsp = document.getElementById("dspChannel");
+  for (let i = 0; i < 16; i++) {
+    const opt = document.createElement("option");
+    opt.value = String(i);
+    opt.textContent = `ch${i + 1}${i === 1 ? " (caution 322)" : ""}`;
+    selDsp.appendChild(opt);
+  }
+  const selP1 = document.getElementById("p1Channel");
+  ["ch1","ch3","ch4","ch5","ch6","ch7","ch8","ch9","ch10","ch11","ch12","ch13","ch14","ch15","ch16"].forEach(c => {
+    const opt = document.createElement("option");
+    opt.value = c; opt.textContent = c;
+    selP1.appendChild(opt);
+  });
+}
+
+async function initOverview() {
+  const res = await fetch("/api/overview");
+  const data = await res.json();
+  window._overview = data;
+  document.getElementById("statusPill").textContent = "Server Aktif · 3 Dataset Siap";
+
+  const cards = [
+    { key: "uci322", badge: "Pandu (P1 & P2)", cls: "b-blue" },
+    { key: "uci308", badge: "Lazuardi (1.6 & P3)", cls: "b-teal" },
+    { key: "uci270", badge: "Oktorio (Bonus Drift)", cls: "b-warn" },
+  ];
+  document.getElementById("datasetCards").innerHTML = cards.map(c => {
+    const d = data.datasets[c.key];
+    return `<div class="card">
+      <h2><span>${d.title}</span><span class="badge ${c.cls}">${c.badge}</span></h2>
+      <p class="sub"><strong>DOI:</strong> ${d.doi} · <strong>Fs:</strong> ${d.sampling_hz} Hz · ${d.sensors}</p>
+      <div style="font-size:0.8rem; margin-bottom:8px;"><strong>Ukuran:</strong> ${d.size_summary}</div>
+      <ul style="margin:0; padding-left:18px; font-size:0.78rem; color:var(--muted);">
+        ${d.quality_flags.map(q => `<li>${q}</li>`).join("")}
+      </ul>
+    </div>`;
+  }).join("");
+
+  // Gallery
+  const gal = document.getElementById("figGallery");
+  gal.innerHTML = data.figures.map(fn => `
+    <div class="fig-card" onclick="openModal('${fn}')">
+      <img src="/figures/${fn}" alt="${fn}" loading="lazy" />
+      <div class="cap">${fn}</div>
+    </div>
+  `).join("");
+}
+
+function openModal(fn) {
+  document.getElementById("modalTitle").textContent = fn;
+  document.getElementById("modalImg").src = `/figures/${fn}`;
+  document.getElementById("modalOverlay").classList.add("open");
+}
+
+// ============================================================================
+// TAB 1: CLASSIFIER & AUDIT
+// ============================================================================
+async function loadClassifier(extra = "") {
+  const ds = document.getElementById("clsDatasetSel").value;
+  const wrap = document.getElementById("clsContent");
+  wrap.innerHTML = "Memproses klasifikasi & PCA...";
+  const res = await fetch(`/api/classify?dataset=${ds}${extra}`);
+  const d = await res.json();
+
+  if (ds === "uci308") {
+    const classes = Object.keys(d.class_counts).sort();
+    const colorMap = {}; classes.forEach((c, i) => colorMap[c] = PALETTE[i % PALETTE.length]);
+    const sel = d.selected;
+    wrap.innerHTML = `
+      <div class="grid-4" style="margin-bottom:12px;">
+        <div class="kpi"><div class="k-lbl">Akurasi LOO k=1</div><div class="k-val">${d.loo_acc["k=1"]}%</div><div class="k-note">12 kelas campuran (58 sampel)</div></div>
+        <div class="kpi"><div class="k-lbl">Akurasi LOO k=3</div><div class="k-val">${d.loo_acc["k=3"]}%</div><div class="k-note">Inverse-distance weighted</div></div>
+        <div class="kpi"><div class="k-lbl">Sampel Terpilih</div><div class="k-val">${sel.true_label}</div><div class="k-note">exp=${sel.meta.exp} · idx=${sel.idx}</div></div>
+        <div class="kpi"><div class="k-lbl">Prediksi k-NN (k=3)</div><div class="k-val" style="color:${sel.pred_label === sel.true_label ? 'var(--teal)' : 'var(--danger)'}">${sel.pred_label}</div><div class="k-note">${sel.pred_label === sel.true_label ? "KLASIFIKASI BENAR" : "TERTUKAR"}</div></div>
+      </div>
+      <div class="grid-2">
+        <div>
+          <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
+            <label style="font-size:0.82rem; font-weight:600;">Pilih Sampel (0..57):</label>
+            <select id="sel308Idx" style="width:auto;" onchange="loadClassifier('&sample_idx='+this.value)">
+              ${d.points.map(p => `<option value="${p.idx}" ${p.idx===sel.idx?'selected':''}>#${p.idx} · ${p.label} (exp ${p.exp})</option>`).join("")}
+            </select>
+          </div>
+          <canvas id="cvCls308Pca" class="plot plot-tall"></canvas>
+        </div>
+        <div>
+          <h3>Fingerprint Puncak 16 Sensor (S1..S16 max) &amp; Tetangga Terdekat</h3>
+          <canvas id="cvCls308Bar" class="plot"></canvas>
+          <div style="margin-top:8px; font-size:0.8rem;">
+            <strong>Probabilitas Kelas:</strong> ${sel.probs.map(pr => `<span class="badge b-blue">${pr.label}: ${pr.prob_pct}%</span>`).join(" ")}
+          </div>
+          <div class="scroll-tbl" style="margin-top:8px;">
+            <table><thead><tr><th>Tetangga</th><th>Kelas</th><th>Exp ID</th><th>Jarak Fitur</th></tr></thead>
+            <tbody>${sel.nearest.map(n => `<tr><td>#${n.idx}</td><td>${n.label}</td><td>${n.exp}</td><td class="mono">${n.dist}</td></tr>`).join("")}</tbody></table>
+          </div>
+        </div>
+      </div>`;
+    drawScatter(document.getElementById("cvCls308Pca"),
+      d.points.map(p => ({ x: p.pc1, y: p.pc2, color: colorMap[p.label], highlight: p.idx === sel.idx, r: p.idx === sel.idx ? 7 : 4.5, text: p.idx === sel.idx ? p.label : "" })),
+      { xlabel: `PC1 (${d.var_pct[0]}%) vs PC2 (${d.var_pct[1]}%) — 58 Sampel UCI 308` }
+    );
+    drawBars(document.getElementById("cvCls308Bar"),
+      Array.from({length: 16}, (_, i) => `S${i+1}`),
+      [{ label: `${sel.true_label} (Delta R/R0 max)`, values: sel.smax_16, color: "#2563eb" }]
+    );
+  } else if (ds === "uci270") {
+    wrap.innerHTML = `
+      <div class="grid-4" style="margin-bottom:12px;">
+        <div class="kpi"><div class="k-lbl">Total Sampel</div><div class="k-val">13.910</div><div class="k-note">6 Gas · 10 Batch (36 Bulan)</div></div>
+        <div class="kpi"><div class="k-lbl">Akurasi Train Batch 1</div><div class="k-val">${d.batch_acc[0].acc_train_b1_pct}%</div><div class="k-note">Ridge 6-gas pada log(Delta R)</div></div>
+        <div class="kpi"><div class="k-lbl">Akurasi di Batch 10</div><div class="k-val" style="color:var(--danger);">${d.batch_acc[9].acc_train_b1_pct}%</div><div class="k-note">Turun akibat drift 36 bulan</div></div>
+        <div class="kpi"><div class="k-lbl">Variansi PCA (PC1+PC2)</div><div class="k-val">${(d.var_pct[0]+d.var_pct[1]).toFixed(1)}%</div><div class="k-note">PC1 ${d.var_pct[0]}%, PC2 ${d.var_pct[1]}%</div></div>
+      </div>
+      <div class="grid-2">
+        <div>
+          <h3>Proyeksi PCA log(&Delta;R) Lintas Batch 1 &rarr; 10</h3>
+          <canvas id="cvCls270Pca" class="plot plot-tall"></canvas>
+        </div>
+        <div>
+          <h3>Degradasi Akurasi Klasifier (%) Saat Dilatih Hanya di Batch 1 vs Batch 1–2</h3>
+          <canvas id="cvCls270Acc" class="plot plot-tall"></canvas>
+        </div>
+      </div>
+      <div style="margin-top:12px; display:flex; gap:10px; align-items:center;">
+        <label style="font-size:0.84rem; font-weight:600;">Inspeksi Batch:</label>
+        <select id="sel270Batch" style="width:auto;" onchange="loadClassifier('&batch='+this.value)">
+          ${Array.from({length:10}, (_,i)=>`<option value="${i+1}" ${i+1===d.selected_batch?'selected':''}>Batch ${i+1} (${d.batch_acc[i].n_samples} sampel)</option>`).join("")}
+        </select>
+        <span style="font-size:0.82rem; color:var(--muted);">Akurasi model Batch 1 pada Batch ${d.selected_batch}: <strong>${d.batch_acc[d.selected_batch-1].acc_train_b1_pct}%</strong></span>
+      </div>
+      <div class="scroll-tbl" style="margin-top:8px;">
+        <table><thead><tr><th>Gas (Kode 1–6 Vergara)</th><th>Jumlah Sampel di Batch ${d.selected_batch}</th><th>Akurasi Model Batch 1 (%)</th></tr></thead>
+        <tbody>${d.per_gas_in_batch.map(g => `<tr><td>${g.gas}</td><td class="mono">${g.count}</td><td class="mono">${g.acc_b1_model_pct === null ? '-' : g.acc_b1_model_pct + '%'}</td></tr>`).join("")}</tbody></table>
+      </div>`;
+    drawScatter(document.getElementById("cvCls270Pca"),
+      [
+        ...d.scatter.map(p => ({ x: p.pc1, y: p.pc2, color: PALETTE[(p.batch - 1) % PALETTE.length], r: 2.5, alpha: 0.45 })),
+        ...d.centroids.map(c => ({ x: c.pc1, y: c.pc2, color: PALETTE[(c.batch - 1) % PALETTE.length], r: 6.5, highlight: true, text: `B${c.batch}` }))
+      ],
+      { xlabel: `PC1 (${d.var_pct[0]}%) vs PC2 (${d.var_pct[1]}%) — Pergeseran Centroid B1..B10` }
+    );
+    drawLines(document.getElementById("cvCls270Acc"), [
+      { label: "Train Batch 1", x: d.batch_acc.map(b=>b.batch), y: d.batch_acc.map(b=>b.acc_train_b1_pct), color: "#2563eb", points: true, width: 2.2 },
+      { label: "Train Batch 1-2", x: d.batch_acc.map(b=>b.batch), y: d.batch_acc.map(b=>b.acc_train_b1_2_pct), color: "#dc2626", points: true, width: 2.2 }
+    ], { ymin: 0, ymax: 105, xlabel: "Test Batch (1..10)" });
+  } else {
+    const chRows = d.channel_health.map(c => `<tr>
+      <td class="mono">${c.channel}</td>
+      <td><span class="badge ${c.status==='VALID'?'b-teal':'b-red'}">${c.status}</span></td>
+      <td class="mono">${c.pct_le_zero_post_warmup}%</td>
+      <td class="mono">${c.min}</td><td class="mono">${c.max}</td><td class="mono">${c.median}</td>
+    </tr>`).join("");
+    wrap.innerHTML = `
+      <div style="margin-bottom:10px; display:flex; gap:8px; align-items:center;">
+        <label style="font-size:0.84rem; font-weight:600;">Campuran:</label>
+        <select style="width:auto;" onchange="loadClassifier('&mixture='+this.value)">
+          <option value="ethylene_CO" ${d.mixture==='ethylene_CO'?'selected':''}>ethylene_CO</option>
+          <option value="ethylene_methane" ${d.mixture==='ethylene_methane'?'selected':''}>ethylene_methane</option>
+        </select>
+      </div>
+      <div class="grid-4" style="margin-bottom:12px;">
+        ${d.phases.map(ph => `<div class="kpi"><div class="k-lbl">${ph.name}</div><div class="k-val">${ph.range_s[0]}–${Math.round(ph.range_s[1])}s</div><div class="k-note">${ph.n_1hz} titik · ${ph.role}</div></div>`).join("")}
+      </div>
+      <div class="grid-2">
+        <div>
+          <h3>Rekaman 11,7 Jam (1 Hz): Setpoint vs ch1 (Sehat) vs ch2 (Rusak)</h3>
+          <canvas id="cvCls322Line" class="plot plot-tall"></canvas>
+        </div>
+        <div class="scroll-tbl" style="max-height:360px;">
+          <table><thead><tr><th>Kanal</th><th>Status</th><th>&le;0 (Post-1200s)</th><th>Min</th><th>Maks</th><th>Median</th></tr></thead>
+          <tbody>${chRows}</tbody></table>
+        </div>
+      </div>`;
+    drawLines(document.getElementById("cvCls322Line"), [
+      { label: "ch1 (Valid)", x: d.timeline.t, y: d.timeline.ch1, color: "#2563eb" },
+      { label: "ch2 (Faulty)", x: d.timeline.t, y: d.timeline.ch2, color: "#dc2626", width: 1.1 },
+      { label: "ch5 (Valid)", x: d.timeline.t, y: d.timeline.ch5, color: "#059669" }
+    ], { xlabel: "Waktu (s)", vlines: [{x:1200, label:"1200s Train", color:"#d97706"}, {x:19440, label:"19440s Val", color:"#7c3aed"}, {x:24000, label:"24000s Test", color:"#dc2626"}] });
+  }
+}
+
+document.getElementById("clsDatasetSel").addEventListener("change", () => loadClassifier());
+
+// ============================================================================
+// TAB 2: SIGNAL DSP LAB
+// ============================================================================
+function updateDspVisibility() {
+  const ds = document.getElementById("dspDataset").value;
+  document.getElementById("grpMixture").style.display = ds === "uci308" ? "none" : "block";
+  document.getElementById("grpUnit").style.display = ds === "uci308" ? "none" : "block";
+  document.getElementById("grpSample308").style.display = ds === "uci308" ? "block" : "none";
+}
+
+function applyDspPreset(name) {
+  if (name === "uci322_zoom") {
+    document.getElementById("dspDataset").value = "uci322_1hz";
+    document.getElementById("dspMixture").value = "ethylene_CO";
+    document.getElementById("dspChannel").value = "0";
+    document.getElementById("dspTStart").value = "14000";
+    document.getElementById("dspTEnd").value = "15200";
+    document.getElementById("dspEngine").value = "savgol";
+    document.getElementById("dspWin").value = "15";
+    document.getElementById("dspDeriv").value = "0";
+    document.getElementById("dspCutoff").value = "0.05";
+  } else if (name === "uci322_40hz") {
+    document.getElementById("dspDataset").value = "uci322_100hz";
+    document.getElementById("dspMixture").value = "ethylene_CO";
+    document.getElementById("dspChannel").value = "3";
+    document.getElementById("dspTStart").value = "1200";
+    document.getElementById("dspTEnd").value = "1320";
+    document.getElementById("dspEngine").value = "fir";
+    document.getElementById("dspWin").value = "61";
+    document.getElementById("dspKind").value = "lowpass";
+    document.getElementById("dspCutoff").value = "0.4";
+  } else if (name === "uci308_fb") {
+    document.getElementById("dspDataset").value = "uci308";
+    document.getElementById("dspSampleIdx").value = "2";
+    document.getElementById("dspChannel").value = "3";
+    document.getElementById("dspTStart").value = "40";
+    document.getElementById("dspTEnd").value = "170";
+    document.getElementById("dspEngine").value = "butter";
+    document.getElementById("dspOrder").value = "3";
+    document.getElementById("dspKind").value = "highpass";
+    document.getElementById("dspCutoff").value = "0.07";
+    document.getElementById("dspZeroPhase").value = "1";
+  }
+  updateDspVisibility();
+  runDspLab();
+}
+
+function buildDspQuery() {
+  const qs = new URLSearchParams({
+    dataset: document.getElementById("dspDataset").value,
+    mixture: document.getElementById("dspMixture").value,
+    sample_idx: document.getElementById("dspSampleIdx").value,
+    channel: document.getElementById("dspChannel").value,
+    unit: document.getElementById("dspUnit").value,
+    t_start: document.getElementById("dspTStart").value,
+    t_end: document.getElementById("dspTEnd").value,
+    engine: document.getElementById("dspEngine").value,
+    window_size: document.getElementById("dspWin").value,
+    polyorder: "2",
+    butter_order: document.getElementById("dspOrder").value,
+    filter_kind: document.getElementById("dspKind").value,
+    cutoff_hz: document.getElementById("dspCutoff").value,
+    deriv: document.getElementById("dspDeriv").value,
+    zero_phase: document.getElementById("dspZeroPhase").value,
+    spec_window: document.getElementById("dspSpecWin").value,
+  });
+  return qs.toString();
+}
+
+async function runDspLab() {
+  window._dspLoaded = true;
+  updateDspVisibility();
+  const res = await fetch(`/api/signal?${buildDspQuery()}`);
+  const d = await res.json();
+  const warn = document.getElementById("dspWarning");
+  if (d.meta.fault_warning) {
+    warn.style.display = "block"; warn.textContent = d.meta.fault_warning;
+  } else {
+    warn.style.display = "none";
+  }
+
+  const m = d.metrics;
+  document.getElementById("dspKpis").innerHTML = `
+    <div class="kpi"><div class="k-lbl">Roughness Ratio</div><div class="k-val">${m.roughness_ratio}</div><div class="k-note">RMS diff: ${m.rms_change}</div></div>
+    <div class="kpi"><div class="k-lbl">Bandwidth 99% (Raw &rarr; Filt)</div><div class="k-val">${m.bw99_raw_hz} &rarr; ${m.bw99_filt_hz} Hz</div><div class="k-note">Puncak dominan: ${m.peak_freq_hz} Hz</div></div>
+    <div class="kpi"><div class="k-lbl">Lag Korelasi Silang (xcorr)</div><div class="k-val">${m.xcorr_lag_s} s</div><div class="k-note">r_max=${m.xcorr_peak} vs ${d.meta.sp_label}</div></div>
+    <div class="kpi"><div class="k-lbl">Galat Maks vs SciPy</div><div class="k-val">${m.scipy_max_abs_err !== null ? m.scipy_max_abs_err.toExponential(2) : 'N/A'}</div><div class="k-note">SG/FD rough ratio: ${m.deriv_sg_vs_fd_rough_ratio}</div></div>
+  `;
+
+  drawLines(document.getElementById("cvDspTime"), [
+    { label: `Raw (${d.meta.unit_label || ''})`, x: d.time_series.t, y: d.time_series.raw, color: "#94a3b8", width: 1.2 },
+    { label: `Filtered (${d.meta.engine})`, x: d.time_series.t, y: d.time_series.filtered, color: "#2563eb", width: 1.8 }
+  ], { xlabel: `Waktu (s) · Fs = ${d.meta.fs_hz} Hz` });
+
+  drawLines(document.getElementById("cvDspPsd"), [
+    { label: "log10 PSD Raw", x: d.spectrum.f_hz, y: d.spectrum.psd_raw.map(v => Math.log10(Math.max(v, 1e-16))), color: "#94a3b8", width: 1.3 },
+    { label: "log10 PSD Filtered", x: d.spectrum.f_hz, y: d.spectrum.psd_filt.map(v => Math.log10(Math.max(v, 1e-16))), color: "#0f766e", width: 1.8 }
+  ], { xlabel: "Frekuensi (Hz)", vlines: [{x: m.bw99_raw_hz, label:"99% BW", color:"#d97706"}] });
+
+  drawLines(document.getElementById("cvDspDeriv"), [
+    { label: "Finite Difference (Noise)", x: d.time_series.t, y: d.time_series.dy_fd, color: "#cbd5e1", width: 1.1 },
+    { label: "Savitzky-Golay dy/dt", x: d.time_series.t, y: d.time_series.dy_sg, color: "#dc2626", width: 1.7 }
+  ], { xlabel: "Waktu (s)" });
+
+  if (d.antialias_demo) {
+    document.getElementById("ttlFreqzOrAA").textContent = "Bukti Anti-Aliasing 100 -> 1 Hz (Tanpa Filter vs 2-Tahap FIR)";
+    drawLines(document.getElementById("cvDspFreqz"), [
+      { label: "log10 PSD Tanpa Anti-Aliasing", x: d.antialias_demo.f_1hz, y: d.antialias_demo.psd_direct_no_aa.map(v => Math.log10(Math.max(v, 1e-16))), color: "#dc2626", width: 1.5 },
+      { label: "log10 PSD 2-Tahap FIR AA", x: d.antialias_demo.f_1hz, y: d.antialias_demo.psd_2stage_fir_aa.map(v => Math.log10(Math.max(v, 1e-16))), color: "#059669", width: 1.8 }
+    ], { xlabel: "Frekuensi Setelah Desimasi 1 Hz (Nyquist = 0.5 Hz)" });
+  } else {
+    document.getElementById("ttlFreqzOrAA").textContent = "Respons Magnitudo Filter |H(f)| dB (dsp.freqz)";
+    drawLines(document.getElementById("cvDspFreqz"), [
+      { label: "|H(f)| dB", x: d.freqz.f_hz, y: d.freqz.mag_db, color: "#7c3aed", width: 1.8 }
+    ], { xlabel: "Frekuensi (Hz)", ymin: -80, ymax: 5 });
+  }
+}
+
+document.getElementById("dspDataset").addEventListener("change", () => {
+  const ds = document.getElementById("dspDataset").value;
+  if (ds === "uci308") { document.getElementById("dspTStart").value = "0"; document.getElementById("dspTEnd").value = "300"; }
+  else if (ds === "uci322_100hz") { document.getElementById("dspTStart").value = "1200"; document.getElementById("dspTEnd").value = "1320"; }
+  else { document.getElementById("dspTStart").value = "14000"; document.getElementById("dspTEnd").value = "15600"; }
+  updateDspVisibility();
+});
+document.getElementById("btnRunDsp").addEventListener("click", runDspLab);
+document.getElementById("btnExportCsv").addEventListener("click", () => {
+  window.location.href = `/api/export_csv?${buildDspQuery()}`;
+});
+
+// ============================================================================
+// TAB 3: P1 ODE SIMULATOR
+// ============================================================================
+document.getElementById("p1TauC").addEventListener("input", e => document.getElementById("lblTauC").textContent = e.target.value);
+document.getElementById("p1Td").addEventListener("input", e => document.getElementById("lblTd").textContent = e.target.value);
+
+async function runP1Sim() {
+  window._p1Loaded = true;
+  const qs = new URLSearchParams({
+    channel: document.getElementById("p1Channel").value,
+    t_start: document.getElementById("p1TStart").value,
+    tau_c: document.getElementById("p1TauC").value,
+    td: document.getElementById("p1Td").value,
+    use_chamber: document.getElementById("p1UseChamber").value,
+    asymmetric: document.getElementById("p1Asym").value,
+  });
+  const res = await fetch(`/api/p1_simulate?${qs.toString()}`);
+  const d = await res.json();
+  const p = d.params_used;
+  const pm = d.part2_metrics;
+
+  document.getElementById("p1Kpis").innerHTML = `
+    <div class="kpi"><div class="k-lbl">R^2 Slice (${d.channel})</div><div class="k-val">${d.slice_metrics.r2}</div><div class="k-note">RMSE: ${d.slice_metrics.rmse_lnG} ln(G)</div></div>
+    <div class="kpi"><div class="k-lbl">tau_up / tau_down</div><div class="k-val">${p.tau_up}s / ${p.tau_down}s</div><div class="k-note">g0=${p.g0}, beta=${p.beta}</div></div>
+    <div class="kpi"><div class="k-lbl">Mean R^2 Uji (12 Non-Drift)</div><div class="k-val">0.8828</div><div class="k-note">Semua 15 ch: 0.7091</div></div>
+    <div class="kpi"><div class="k-lbl">Chamber &amp; Tunda</div><div class="k-val">${p.use_chamber ? `tau_c=${p.tau_c}s` : 'OFF'}</div><div class="k-note">t_d = ${p.td} s</div></div>
+  `;
+  document.getElementById("p1ParamBox").innerHTML = `<strong>Parameter Teridentifikasi (${d.channel}):</strong><br>k_X = ${p.k_X}, k_E = ${p.k_E}, beta = ${p.beta}, g0 = ${p.g0}`;
+
+  drawLines(document.getElementById("cvP1Sim"), [
+    { label: "Terukur ln(G_i)", x: d.series.t, y: d.series.y_true, color: "#0f172a", width: 1.8 },
+    { label: "Simulasi ODE MOXArray", x: d.series.t, y: d.series.y_sim, color: "#dc2626", dash: [5, 3], width: 1.8 },
+    { label: "Kesetimbangan y_eq", x: d.series.t, y: d.series.y_eq, color: "#94a3b8", dash: [2, 3], width: 1.1 }
+  ], { xlabel: "Waktu (s)" });
+
+  drawBars(document.getElementById("cvP1R2"), pm.channels, [
+    { label: "R^2 Train", values: pm.r2_train, color: "#3b82f6" },
+    { label: "R^2 Test (1000s Free-Run)", values: pm.r2_test, color: "#0f766e" }
+  ], { ymin: -0.2, ymax: 1.05 });
+
+  const ab = pm.ablation;
+  document.getElementById("p1AblationBox").innerHTML = `
+    <table>
+      <thead><tr><th>Varian Ablasi</th><th>R^2 Uji (15 ch)</th><th>R^2 Uji (12 Non-Drift)</th></tr></thead>
+      <tbody>
+        <tr><td>Full Model (Asimetris + Chamber, W=300)</td><td class="mono">0.70910</td><td class="mono">0.88275</td></tr>
+        <tr><td>tau Simetris (tau+ = tau-)</td><td class="mono">${ab.symmetric.r2_test_mean}</td><td class="mono">${ab.symmetric.r2_test_mean_non_drifted_12ch}</td></tr>
+        <tr><td>Tanpa Chamber (no_chamber)</td><td class="mono">${ab.no_chamber.r2_test_mean}</td><td class="mono">${ab.no_chamber.r2_test_mean_non_drifted_12ch}</td></tr>
+        <tr><td>Window W = 60 s</td><td class="mono">${ab.W.W_60.r2_test_mean}</td><td class="mono">${ab.W.W_60.r2_test_mean_non_drifted_12ch}</td></tr>
+        <tr><td>Window W = 600 s</td><td class="mono">${ab.W.W_600.r2_test_mean}</td><td class="mono">${ab.W.W_600.r2_test_mean_non_drifted_12ch}</td></tr>
+      </tbody>
+    </table>
+    <div class="alert" style="margin-top:10px; margin-bottom:0;">
+      <strong>Diagnosis Sensor R^2 Uji Rendah:</strong><br>
+      &bull; <strong>ch9 &amp; ch10:</strong> ${d.low_r2_diagnosis.ch9_ch10 || ''}<br>
+      &bull; <strong>ch13 &amp; ch14:</strong> ${d.low_r2_diagnosis.ch13_ch14 || ''}
+    </div>`;
+}
+document.getElementById("btnRunP1").addEventListener("click", runP1Sim);
+
+// ============================================================================
+// TAB 4: P2 & P3 PINN STUDIO
+// ============================================================================
+function renderP3Grid(metricKey) {
+  const p3 = window._pinnData.part3_results;
+  const fracs = ["1.0", "0.1", "0.03"];
+  const lams = ["0", "0.001", "0.01", "0.1", "1"];
+
+  const getVal = obj => {
+    if (metricKey === "rmse_co") return { val: obj.rmse_ppm[0], std: obj.rmse_ppm_std ? obj.rmse_ppm_std[0] : null, lowerBetter: true };
+    if (metricKey === "rmse_eth") return { val: obj.rmse_ppm[1], std: obj.rmse_ppm_std ? obj.rmse_ppm_std[1] : null, lowerBetter: true };
+    if (metricKey === "r2_co") return { val: obj.r2[0], std: obj.r2_std ? obj.r2_std[0] : null, lowerBetter: false };
+    return { val: obj.r2[1], std: obj.r2_std ? obj.r2_std[1] : null, lowerBetter: false };
+  };
+
+  let html = `<table><thead><tr><th>Fraksi Label</th>${lams.map(l => `<th>&lambda;=${l}</th>`).join("")}<th>Baseline Physics-Only</th></tr></thead><tbody>`;
+  const phys = p3.physics_only;
+  const physV = getVal(phys);
+  for (const fr of fracs) {
+    html += `<tr><td><strong>${Number(fr)*100}%</strong></td>`;
+    const rowVals = lams.map(l => getVal(p3[`${fr}_${l}`]));
+    const vmin = Math.min(...rowVals.map(r => r.val)), vmax = Math.max(...rowVals.map(r => r.val));
+    rowVals.forEach((r, idx) => {
+      const t = (r.val - vmin) / Math.max(vmax - vmin, 1e-9);
+      const good = r.lowerBetter ? (1 - t) : t;
+      const bg = `rgba(${Math.round(254 - good*140)}, ${Math.round(226 + good*20)}, ${Math.round(226 - good*60)}, 0.75)`;
+      html += `<td><div class="heatmap-cell" style="background:${bg}">${r.val.toFixed(2)}${r.std !== null ? `<br><small>&plusmn;${r.std.toFixed(2)}</small>` : ''}</div></td>`;
+    });
+    html += `<td class="mono">${physV.val.toFixed(2)}</td></tr>`;
+  }
+  html += `</tbody></table>`;
+  document.getElementById("p3HeatmapWrap").innerHTML = html;
+
+  // Tradeoff curve across lambda for 3% vs 100%
+  drawLines(document.getElementById("cvP3Tradeoff"), [
+    { label: "Fraksi 100% (1.0)", x: [0, 1, 2, 3, 4], y: lams.map(l => getVal(p3[`1.0_${l}`]).val), color: "#2563eb", points: true, width: 2 },
+    { label: "Fraksi 10% (0.1)", x: [0, 1, 2, 3, 4], y: lams.map(l => getVal(p3[`0.1_${l}`]).val), color: "#d97706", points: true, width: 2 },
+    { label: "Fraksi 3% (0.03)", x: [0, 1, 2, 3, 4], y: lams.map(l => getVal(p3[`0.03_${l}`]).val), color: "#dc2626", points: true, width: 2 }
+  ], { xlabel: "Indeks Lambda: 0->0, 1->1e-3, 2->1e-2, 3->0.1, 4->1" });
+}
+
+async function loadPinnTab() {
+  window._pinnLoaded = true;
+  const res = await fetch("/api/pinn_explorer");
+  const d = await res.json();
+  window._pinnData = d;
+  renderP3Grid(document.getElementById("p2MetricSel").value);
+
+  const p3a = d.part3_analysis;
+  const help = p3a.physics_helps_vs_hurts_analysis || {};
+  document.getElementById("p3Insights").innerHTML = `
+    <strong>Analisis Kompromi Fisika (&lambda;):</strong><br>
+    &bull; <strong>Kapan membantu:</strong> ${help.when_physics_helps || ''}<br>
+    &bull; <strong>Kapan merugikan:</strong> ${help.when_physics_hurts || ''}<br>
+    &bull; <strong>Evaluasi Uji:</strong> ${help.residual_on_test_inputs || ''}`;
+
+  // Bagian 4 P3
+  const p4 = d.part4_results;
+  const p4a = d.part4_analysis;
+  const sampleNames = Object.keys(p4);
+  document.getElementById("p4Kpis").innerHTML = [
+    ...sampleNames.map(s => `<div class="kpi"><div class="k-lbl">${s}</div><div class="k-val">R^2=${p4a.samples[s].mean_r2}</div><div class="k-note">fb=${p4[s].fb.toFixed(4)} Hz · MSE=${p4a.samples[s].fit_mse.toFixed(5)}</div></div>`),
+    `<div class="kpi"><div class="k-lbl">Stabilitas tau_i (3 Kelas)</div><div class="k-val">CV=${p4a.tau_stability_across_samples.median_cv}</div><div class="k-note">Median koefisien variasi 16 sensor</div></div>`
+  ].join("");
+
+  // Frequency validation scatter + theory curve
+  const fb = p4[sampleNames[0]].fb;
+  const theoryPts = [];
+  for (let tau = 0.8; tau <= 35; tau += 0.7) {
+    theoryPts.push({ x: tau, y: 1.0 / Math.sqrt(1 + (2 * Math.PI * fb * tau) ** 2) });
+  }
+  const scPts = [];
+  sampleNames.forEach((s, idx) => {
+    p4[s].tau.forEach((tval, i) => {
+      scPts.push({ x: tval, y: p4[s].ratio_measured[i], color: PALETTE[idx], r: 4.5 });
+    });
+  });
+  drawScatter(document.getElementById("cvP4Freq"), scPts, { theoryCurve: theoryPts, xlabel: "tau_i (s) vs |Y_i(fb)| / (K_i |U(fb)|)" });
+
+  const stab = p4a.tau_stability_across_samples;
+  drawBars(document.getElementById("cvP4Tau"),
+    Array.from({length: 16}, (_, i) => `S${i+1}`),
+    [{ label: "Mean tau_i (s) lintas 3 kelas", values: stab.tau_mean_per_sensor, color: "#2563eb" }]
+  );
+
+  document.getElementById("p4TableWrap").innerHTML = `
+    <table>
+      <thead><tr><th>Sensor</th><th>Mean tau_i (s)</th><th>SD (s)</th><th>CV Antar-Sampel</th><th>tau (eth-1)</th><th>tau (ace-1)</th><th>tau (ace-0.1-eth-1)</th></tr></thead>
+      <tbody>${Array.from({length:16}, (_, i) => `<tr>
+        <td class="mono">S${i+1}</td>
+        <td class="mono">${stab.tau_mean_per_sensor[i]}</td>
+        <td class="mono">${stab.tau_std_per_sensor[i]}</td>
+        <td class="mono"><strong>${stab.tau_cv_per_sensor[i]}</strong></td>
+        <td class="mono">${p4[sampleNames[0]].tau[i].toFixed(2)}</td>
+        <td class="mono">${p4[sampleNames[1]].tau[i].toFixed(2)}</td>
+        <td class="mono">${p4[sampleNames[2]].tau[i].toFixed(2)}</td>
+      </tr>`).join("")}</tbody>
+    </table>`;
+}
+document.getElementById("p2MetricSel").addEventListener("change", e => renderP3Grid(e.target.value));
+
+// ============================================================================
+// TAB 5: BONUS UCI 270
+// ============================================================================
+async function loadBonusTab() {
+  window._bonusLoaded = true;
+  const data = window._pinnData || await (await fetch("/api/pinn_explorer")).json();
+  const b = data.bonus_uci270;
+  const ov = b.b3_overall_batches_3_to_10;
+
+  document.getElementById("bonusKpis").innerHTML = `
+    <div class="kpi"><div class="k-lbl">EMA tau(&alpha;=0.001)</div><div class="k-val">${data.ema_taus["0.001"]} smp</div><div class="k-note">Korelasi |r| vs DeltaR: 0.933</div></div>
+    <div class="kpi"><div class="k-lbl">Rel RMSE Data-Ridge (B3-B10)</div><div class="k-val" style="color:var(--danger);">${ov.rel_rmse_data_ridge.toFixed(3)}</div><div class="k-note">Dilatih hanya Batch 1-2</div></div>
+    <div class="kpi"><div class="k-lbl">Rel RMSE Data-MLP (B3-B10)</div><div class="k-val" style="color:var(--warn);">${ov.rel_rmse_data_mlp.toFixed(3)}</div><div class="k-note">Ekstrapolasi non-linear</div></div>
+    <div class="kpi"><div class="k-lbl">Rel RMSE Physics Decoder</div><div class="k-val" style="color:var(--teal);">${ov.rel_rmse_physics_decoder.toFixed(3)}</div><div class="k-note">Tekan galat drift ~86%</div></div>
+  `;
+
+  const rows = b.b3_batch_comparison;
+  drawLines(document.getElementById("cvBonusRmse"), [
+    { label: "log10 Rel-RMSE Ridge", x: rows.map(r=>r.batch), y: rows.map(r=>Math.log10(r.rel_rmse_data_ridge)), color: "#94a3b8", points: true, width: 1.8 },
+    { label: "log10 Rel-RMSE MLP", x: rows.map(r=>r.batch), y: rows.map(r=>Math.log10(r.rel_rmse_data_mlp)), color: "#d97706", points: true, width: 1.8 },
+    { label: "log10 Rel-RMSE Physics Decoder", x: rows.map(r=>r.batch), y: rows.map(r=>Math.log10(r.rel_rmse_physics_decoder)), color: "#0f766e", points: true, width: 2.2 }
+  ], { xlabel: "Batch 1..10 (1-2 Berlabel, 3-10 Tanpa Label)" });
+
+  document.getElementById("bonusTableWrap").innerHTML = `
+    <table>
+      <thead><tr><th>Batch</th><th>Peran</th><th>N</th><th>Ridge</th><th>MLP</th><th>Physics Dec.</th></tr></thead>
+      <tbody>${rows.map(r => `<tr>
+        <td class="mono">B${r.batch}</td>
+        <td>${r.split}</td>
+        <td class="mono">${r.n_samples}</td>
+        <td class="mono">${r.rel_rmse_data_ridge.toFixed(3)}</td>
+        <td class="mono">${r.rel_rmse_data_mlp.toFixed(3)}</td>
+        <td class="mono"><strong>${r.rel_rmse_physics_decoder.toFixed(3)}</strong></td>
+      </tr>`).join("")}</tbody>
+    </table>`;
+}
+
+// Boot
+populateChannelSelects();
+initOverview().then(() => loadClassifier());
+</script>
+</body>
+</html>

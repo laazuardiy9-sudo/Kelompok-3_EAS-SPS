@@ -90,6 +90,13 @@ python eas_pinn.py --part 4
 python eas_pinn.py --part bonus
 ```
 
+### 5. Buka Dashboard Interaktif Engineer (`dashboard/server.py`)
+Menyediakan 5 studio analitik sesuai alur modul EAS: klasifikasi & audit 3 datasheet (UCI 308/270/322), Lab DSP mandiri (`enose_sps.dsp` + anti-aliasing + `xcorr` + verifikasi SciPy + ekspor CSV), simulator ODE P1 interaktif, studio P2/P3 PINN, serta analisis drift UCI 270 dan galeri 14 figur resmi.
+```powershell
+python dashboard/server.py --port 8050
+# atau klik ganda BUKA_DASHBOARD.bat di Windows
+```
+
 ---
 
 ## Luaran yang Harus Dihasilkan
