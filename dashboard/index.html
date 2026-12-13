@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f2142" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <title>EAS SPS PINN Command Studio — E-Nose Signal &amp; Physics-Informed ML</title>
   <style>
     :root {
@@ -116,7 +119,7 @@
     .tbtn.amber:hover { filter: brightness(1.07); }
     .tbtn.emerald { background: rgba(16, 185, 129, 0.18); border-color: #10b981; color: #34d399; }
     .tbtn.sky { background: rgba(56, 189, 248, 0.16); border-color: #38bdf8; color: #7dd3fc; }
-    .tpill.live { border-color: rgba(16, 185, 129, 0.5); background: rgba(16, 185, 129, 0.12); color: #34d399; cursor: default; }
+    .tpill.live { border-color: rgba(16, 185, 129, 0.5); background: rgba(16, 185, 129, 0.12); color: #34d399; cursor: pointer; }
     .live-dot { width: 7px; height: 7px; border-radius: 50%; background: #10b981; box-shadow: 0 0 8px #10b981; }
     .ver-pill {
       padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; white-space: nowrap;
@@ -304,7 +307,7 @@
       border: 1px solid var(--accent); background: var(--accent); color: #06101f; cursor: pointer;
       transition: all 0.14s ease;
     }
-    html[data-theme="light"] .btn { color: #ffffff; }
+    html[data-theme="light"] .btn:not(.secondary) { color: #ffffff; }
     .btn:hover { filter: brightness(1.08); }
     .btn.secondary {
       background: var(--surface-3); color: var(--text); border-color: var(--border);
@@ -423,7 +426,7 @@
       <option value="case_pinn">7. Bagian 3 &amp; 4 (P2/P3): PINN Inverse &amp; Autograd</option>
       <option value="case_bonus">8. Bonus UCI 270: Drift 36 Bulan (-86% Error)</option>
     </select>
-    <span class="tpill live" id="statusPill"><span class="live-dot"></span> Live NumPy</span>
+    <button class="tpill live" id="statusPill" title="Klik untuk sinkronisasi revisi terbaru dari GitHub (git pull)"><span class="live-dot"></span> Live · Cek Sync</button>
     <button class="tbtn" id="btnTheme" title="Ganti Tema Gelap / Terang">☀ Tema</button>
     <button class="tbtn sky" id="btnTopCsv" title="Unduh CSV Sinyal Aktif">CSV</button>
     <button class="tbtn emerald" id="btnTopGp" title="Unduh Script Gnuplot (.gp)">.gp</button>
@@ -2198,8 +2201,42 @@ if (window.ResizeObserver) new ResizeObserver(syncTopbarHeight).observe(document
 window.addEventListener("resize", syncTopbarHeight);
 syncTopbarHeight();
 
+async function refreshSyncPill(doFetch = false) {
+  try {
+    const res = await fetch(`/api/sync_status?fetch=${doFetch ? 1 : 0}`);
+    const g = await res.json();
+    const pill = document.getElementById("statusPill");
+    if (!pill) return;
+    const behindTag = g.behind > 0 ? ` (↓${g.behind} revisi!)` : "";
+    pill.innerHTML = `<span class="live-dot" style="background:${g.behind > 0 ? '#f59e0b' : '#10b981'}"></span> Git ${g.commit}${behindTag}`;
+    pill.title = `Branch: ${g.branch} | Commit: ${g.commit} — ${g.last_msg || ''}. Klik untuk git pull dari GitHub.`;
+  } catch {}
+}
+
+document.getElementById("statusPill").addEventListener("click", async () => {
+  const pill = document.getElementById("statusPill");
+  pill.innerHTML = `<span class="live-dot" style="background:#38bdf8"></span> Syncing...`;
+  try {
+    const res = await fetch("/api/git_pull");
+    const r = await res.json();
+    if (r.updated) {
+      alert(`Berhasil sinkron dari GitHub (${r.old_commit} -> ${r.new_commit})! Halaman App akan dimuat ulang.`);
+      window.location.reload();
+    } else if (!r.ok && r.reason) {
+      alert(r.reason);
+      refreshSyncPill(false);
+    } else {
+      await refreshSyncPill(false);
+      document.getElementById("sbLeft").textContent = `GitHub Sync: Sudah versi terbaru (${r.new_commit || r.commit})`;
+    }
+  } catch (e) {
+    alert("Gagal sinkron dengan GitHub: " + e);
+    refreshSyncPill(false);
+  }
+});
+
 populateChannelSelects();
-initOverview().then(() => loadClassifier());
+initOverview().then(() => { loadClassifier(); refreshSyncPill(true); });
 </script>
 </body>
 </html>

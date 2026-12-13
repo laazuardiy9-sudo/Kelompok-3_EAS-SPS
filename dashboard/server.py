@@ -15,6 +15,7 @@ import io
 import json
 import math
 import pathlib
+import subprocess
 import sys
 import threading
 import time
@@ -1101,6 +1102,90 @@ def _generate_gnuplot_script(res: Dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _run_git_cmd(args: List[str], timeout_s: float = 6.0) -> Tuple[int, str, str]:
+    try:
+        proc = subprocess.run(
+            ["git", *args],
+            cwd=str(ROOT_DIR),
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+        )
+        return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
+    except Exception as exc:
+        return 1, "", str(exc)
+
+
+def _git_info(fetch: bool = False) -> Dict[str, Any]:
+    _, head_short, _ = _run_git_cmd(["rev-parse", "--short", "HEAD"])
+    _, branch, _ = _run_git_cmd(["rev-parse", "--abbrev-ref", "HEAD"])
+    _, last_msg, _ = _run_git_cmd(["log", "-1", "--pretty=%s"])
+    _, status_out, _ = _run_git_cmd(["status", "--porcelain"])
+    _, remote_url, _ = _run_git_cmd(["remote", "get-url", "origin"])
+    dirty = bool(status_out.strip())
+    behind = 0
+    fetch_ok = None
+    if fetch and branch:
+        rc, _, _ = _run_git_cmd(["fetch", "origin", branch, "--quiet"], timeout_s=8.0)
+        fetch_ok = rc == 0
+        if rc == 0:
+            rc_b, b_cnt, _ = _run_git_cmd(["rev-list", "--count", f"HEAD..origin/{branch}"])
+            if rc_b == 0 and b_cnt.isdigit():
+                behind = int(b_cnt)
+    return {
+        "commit": head_short or "local",
+        "branch": branch or "main",
+        "last_msg": last_msg,
+        "dirty": dirty,
+        "behind": behind,
+        "fetch_ok": fetch_ok,
+        "remote_url": remote_url,
+    }
+
+
+def _git_pull_sync() -> Dict[str, Any]:
+    info_before = _git_info(fetch=True)
+    if info_before["dirty"]:
+        return {
+            "ok": False,
+            "updated": False,
+            "reason": "Ada perubahan lokal belum di-commit; lewati pull otomatis agar aman.",
+            **info_before,
+        }
+    branch = info_before["branch"] or "main"
+    rc_diff, diff_files, _ = _run_git_cmd(["diff", "--name-only", f"HEAD..origin/{branch}"])
+    changed = [ln.strip() for ln in diff_files.splitlines() if ln.strip()] if rc_diff == 0 else []
+    rc, out, err = _run_git_cmd(["pull", "--ff-only", "origin", branch], timeout_s=15.0)
+    if rc == 0:
+        _load_json_cached.cache_clear()
+    info_after = _git_info(fetch=False)
+    updated = info_after["commit"] != info_before["commit"]
+    restart_needed = any(f.endswith("dashboard/server.py") or f.endswith("eas_data.py") for f in changed)
+    return {
+        "ok": rc == 0,
+        "updated": updated,
+        "old_commit": info_before["commit"],
+        "new_commit": info_after["commit"],
+        "changed_files": changed,
+        "restart_needed": restart_needed,
+        "output": out or err or "Already up to date.",
+        **info_after,
+    }
+
+
+APP_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#070d19"/>
+  <rect x="4" y="4" width="56" height="56" rx="11" fill="url(#g)"/>
+  <text x="32" y="40" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-weight="900" font-size="22" fill="#070d19">SPS</text>
+</svg>"""
+
+
 # =============================================================================
 # HTTP SERVER HANDLER
 # =============================================================================
@@ -1115,8 +1200,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(raw)
+
+    def _send_bytes(self, data: bytes, content_type: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
 
     def _send_file(self, path: pathlib.Path, content_type: str) -> None:
         if not path.exists() or not path.is_file():
@@ -1137,6 +1231,43 @@ class DashboardHandler(BaseHTTPRequestHandler):
         try:
             if path in ("/", "/index.html"):
                 self._send_file(DASH_DIR / "index.html", "text/html; charset=utf-8")
+                return
+
+            if path == "/manifest.json":
+                manifest = {
+                    "name": "EAS SPS PINN Command Studio",
+                    "short_name": "EAS PINN Studio",
+                    "description": "Studio Analisis Sinyal E-Nose, DSP Pure-NumPy & Physics-Informed Neural Networks",
+                    "start_url": "/",
+                    "display": "standalone",
+                    "background_color": "#070d19",
+                    "theme_color": "#0f2142",
+                    "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}],
+                }
+                self._send_json(manifest)
+                return
+
+            if path == "/icon.svg":
+                self._send_bytes(APP_ICON_SVG.encode("utf-8"), "image/svg+xml; charset=utf-8")
+                return
+
+            if path == "/api/health":
+                git = _git_info(fetch=False)
+                self._send_json({
+                    "status": "ok",
+                    "uptime_s": round(time.time() - BOOT_TS, 1),
+                    "commit": git["commit"],
+                    "branch": git["branch"],
+                    "dirty": git["dirty"],
+                })
+                return
+
+            if path == "/api/sync_status":
+                self._send_json(_git_info(fetch=qs.get("fetch", "0") == "1"))
+                return
+
+            if path == "/api/git_pull":
+                self._send_json(_git_pull_sync())
                 return
 
             if path.startswith("/figures/"):

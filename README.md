@@ -29,6 +29,11 @@ eas-sps-pinn-enose/
 ├── eas_data.py                     # [Kontrak Starter] Loader UCI 308/270/322, interpolasi 100 Hz, cache_322
 ├── eas_physics.py                  # [Kontrak Starter] chamber_response (Pers. 2), MOXArray (Pers. 3 & 5), EMA
 ├── eas_pinn.py                     # [Kontrak Starter] Runner CLI terpadu (--part 1|2|3|4|bonus|all), SEED=2026
+├── EAS_PINN_Studio.exe             # Aplikasi Desktop Windows mandiri (auto-sync GitHub + App Mode)
+│
+├── desktop/                        # Sumber & aset launcher aplikasi desktop Windows (.NET Framework)
+│   ├── EAS_PINN_Studio.cs          # Kode sumber C# Control Center, auto git pull, & launcher --app
+│   └── app.ico                     # Ikon multi-resolusi Command Studio
 │
 ├── enose_sps/                      # Implementasi MANDIRI Materi 1–3 (pure-NumPy, tanpa SciPy di inti)
 │   ├── __init__.py
@@ -39,12 +44,13 @@ eas-sps-pinn-enose/
 │   ├── uci308_flow/                # Bagian 1.6, Bagian 4 (P3 PINN Autograd)
 │   └── uci270_drift/               # Bagian Bonus (B.1–B.3 Drift 36 Bulan)
 │
-├── dashboard/                      # Studio Web Interaktif Engineer (zero web framework dependencies)
-│   ├── server.py                   # Backend REST API (klasifikasi, lab DSP, simulator P1, P2/P3/Bonus)
-│   ├── index.html                  # Antarmuka 5 tab analisis sinyal & klasifikasi dataset
-│   └── launch_windows.bat          # Peluncur cepat Windows
+├── dashboard/                      # Command Studio Interaktif Engineer (zero web framework dependencies)
+│   ├── server.py                   # Backend REST API, GitHub sync endpoint, & PWA manifest
+│   ├── index.html                  # Antarmuka Command Studio v3.1 (6 tab, duel filter, STFT, Radar, Ctrl+K)
+│   └── launch_windows.bat          # Peluncur cepat Windows (git pull + EAS_PINN_Studio.exe)
 │
 ├── scripts/
+│   ├── build_desktop_app.ps1       # Kompilasi ulang EAS_PINN_Studio.exe via csc.exe bawaan Windows
 │   ├── download_datasets.py        # Pengunduh otomatis UCI 308, 270, 322 ke ./data/
 │   └── verify_all.py               # Skrip verifikasi terpadu (38 uji DSP + skema JSON + figur + PDF)
 │
@@ -115,12 +121,13 @@ python eas_pinn.py --part 4              # Bagian 4 (P3 PINN autograd UCI 308)
 python eas_pinn.py --part bonus          # Bagian Bonus (UCI 270 drift 36 bulan)
 ```
 
-### 4. Buka Studio Dashboard Interaktif Engineer
+### 4. Buka Aplikasi Desktop / Command Studio Interaktif Engineer
+- **Cara App (Otomatis Sinkron GitHub):** Klik ganda **`EAS_PINN_Studio.exe`** di root proyek (atau [`dashboard/launch_windows.bat`](dashboard/launch_windows.bat)). Saat dibuka, aplikasi otomatis memeriksa & melakukan `git pull --ff-only origin main` jika ada revisi baru di GitHub, menyalakan backend Python, lalu membuka jendela App desktop (`Edge/Chrome --app`).
+- **Cara Terminal:**
 ```powershell
 python dashboard/server.py --port 8050
-# Atau di Windows klik ganda: dashboard/launch_windows.bat
 ```
-Dashboard menyediakan **5 studio analitik**: (1) Klasifikasi & Audit 3 Datasheet (`LOO k-NN` UCI 308, Drift Ridge/PCA UCI 270, Audit Fase/Kanal UCI 322), (2) Lab DSP Mandiri `enose_sps.dsp` + verifikasi SciPy + Ekspor CSV, (3) Simulator ODE P1 Interaktif, (4) Studio Heatmap P2 & PINN Autograd P3, serta (5) Analisis Drift UCI 270 & Galeri 14 Figur Resmi.
+Command Studio (`v3.1`) menyediakan **6 tab analitik terintegrasi**: (1) Klasifikasi & Audit 3 Datasheet, (2) Signal Lab, Duel Filter A vs B & STFT 2D, (3) Array 16-Sensor Polar Radar & PCA, (4) Simulator ODE P1, (5) Studio PINN P2 & P3 `torch.autograd`, serta (6) Bonus Drift UCI 270, Galeri 14 Figur, dan Eksekutor Live 38 Uji Unit.
 
 ---
 
