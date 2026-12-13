@@ -416,7 +416,7 @@
   <div class="top-actions">
     <button class="tbtn" id="btnQuickSearch">🔍 Cari Cepat <span class="kbd">Ctrl+K</span></button>
     <select class="top-select" id="presetSelect" title="Muat 1-Klik Preset Kasus Studi EAS">
-      <option value="">⚡ 8 Preset Kasus Studi EAS...</option>
+      <option value="">⚡ 9 Preset Kasus Studi EAS...</option>
       <option value="case_322_fault">1. UCI 322: Audit ch2 Rusak &amp; Fase 11,7 Jam</option>
       <option value="case_322_40hz">2. UCI 322: 100 Hz Garis 39,99 Hz &amp; Anti-Aliasing</option>
       <option value="case_322_duel">3. UCI 322: Duel Filter SG vs Butterworth (1 Hz)</option>
@@ -424,7 +424,8 @@
       <option value="case_308_array">5. UCI 308: Array 16-Sensor Radar &amp; PCA</option>
       <option value="case_p1_ode">6. Bagian 2 (P1): Simulator ODE Free-Run Test</option>
       <option value="case_pinn">7. Bagian 3 &amp; 4 (P2/P3): PINN Inverse &amp; Autograd</option>
-      <option value="case_bonus">8. Bonus UCI 270: Drift 36 Bulan (-86% Error)</option>
+      <option value="case_ml_cv">8. UCI 322: Lab ML Tradisional + Cross-Validation</option>
+      <option value="case_bonus">9. Bonus UCI 270: Drift 36 Bulan (-86% Error)</option>
     </select>
     <button class="tpill live" id="statusPill" title="Klik untuk sinkronisasi revisi terbaru dari GitHub (git pull)"><span class="live-dot"></span> Live · Cek Sync</button>
     <button class="tbtn" id="btnTheme" title="Ganti Tema Gelap / Terang">☀ Tema</button>
@@ -848,6 +849,110 @@
           </div>
         </div>
 
+        <div class="card" id="cvLabCard">
+          <h2>
+            <span>🧪 Laboratorium ML Tradisional Physics-Informed &amp; Cross-Validation (UCI 322)</span>
+            <div class="btn-row">
+              <button class="btn sm" id="btnRunMlCv">⚡ Hitung Ulang ML + CV</button>
+              <button class="btn emerald sm" id="btnPresetFullCv">Label 100% (Blocked CV)</button>
+              <button class="btn amber sm" id="btnPresetSparseLeak">Demo Leakage Label 3% vs Blocked</button>
+            </div>
+          </h2>
+          <p class="sub">Membuktikan prinsip: <strong>Analisis Sinyal Dulu</strong> (Savitzky–Golay <code>dy/dt</code> &amp; Inversi ODE Bagian 2 <code>u_ODE = exp((y + τ·dy/dt - g0)/β) - 1</code>) &rarr; <strong>ML Tradisional</strong> (<em>Ridge Regression</em>) &rarr; <strong>Cross-Validation Anti-Leakage</strong> (mengapa <em>Random K-Fold</em> menipu pada deret waktu dibanding <em>Blocked + Embargo</em> &amp; <em>Walk-Forward CV</em>).</p>
+
+          <div class="grid-6" style="margin-bottom:10px;">
+            <div class="ctrl-group">
+              <label>Campuran Gas UCI 322</label>
+              <select id="mlMixture">
+                <option value="ethylene_CO" selected>ethylene_CO (CO + C2H4)</option>
+                <option value="ethylene_methane">ethylene_methane (CH4 + C2H4)</option>
+              </select>
+            </div>
+            <div class="ctrl-group">
+              <label>Paket Fitur (Analisis &rarr; Fisika)</label>
+              <select id="mlFeatureSet">
+                <option value="phys_ode_inv" selected>Physics-Informed [y, dy/dt, u_ODE]</option>
+                <option value="y_plus_dy">+ Turunan SG [y, dy/dt]</option>
+                <option value="raw_y">ML Polos (Fitur Mentah y)</option>
+              </select>
+            </div>
+            <div class="ctrl-group">
+              <label>Skema Cross-Validation</label>
+              <select id="mlCvMode">
+                <option value="blocked" selected>Blocked K-Fold (+Embargo) [SAH]</option>
+                <option value="walk_forward">Walk-Forward Expanding [SAH]</option>
+                <option value="random">Random K-Fold [BOCOR / LEAK!]</option>
+              </select>
+            </div>
+            <div class="ctrl-group">
+              <label>Jumlah Fold (K)</label>
+              <select id="mlKFolds">
+                <option value="3">3 Folds</option>
+                <option value="5" selected>5 Folds</option>
+                <option value="8">8 Folds</option>
+              </select>
+            </div>
+            <div class="ctrl-group">
+              <label>Embargo Gap (s)</label>
+              <select id="mlEmbargo">
+                <option value="0">0 s (Tanpa Gap)</option>
+                <option value="30">30 s</option>
+                <option value="60" selected>60 s (&gt; Window + Tau)</option>
+                <option value="120">120 s</option>
+              </select>
+            </div>
+            <div class="ctrl-group">
+              <label>Fraksi Label (Blok 200 s)</label>
+              <select id="mlFrac">
+                <option value="1.0" selected>1.0 (100% Latih)</option>
+                <option value="0.1">0.1 (10% · ~11 Blok)</option>
+                <option value="0.03">0.03 (3% · 3 Blok)</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="mlCvBanner" class="banner info">Memuat Laboratorium ML Tradisional &amp; Cross-Validation...</div>
+          <div class="grid-4" style="margin-bottom:12px;" id="mlCvKpis"></div>
+
+          <div class="grid-2">
+            <div>
+              <h3>Kurva Seleksi Hiperparameter &alpha; via CV vs Uji Terkunci</h3>
+              <canvas id="cvMlAlpha" class="plot"></canvas>
+            </div>
+            <div>
+              <h3>Prediksi Uji 1200 s: Ground Truth vs ML Polos vs Physics-Informed Ridge</h3>
+              <canvas id="cvMlPred1200" class="plot"></canvas>
+            </div>
+          </div>
+
+          <div class="grid-2" style="margin-top:12px;">
+            <div>
+              <h3>Stabilitas Validasi Antar-Fold (RMSE per Fold CV)</h3>
+              <canvas id="cvMlFolds" class="plot"></canvas>
+            </div>
+            <div>
+              <h3>Interpretabilitas Bobot Standar Ridge Teratas</h3>
+              <canvas id="cvMlWeights" class="plot"></canvas>
+            </div>
+          </div>
+
+          <div class="grid-2" style="margin-top:12px;">
+            <div>
+              <h3>1. Perbandingan 3 Skema CV (Deteksi Leakage / Optimism Gap)</h3>
+              <div class="scroll-tbl" id="mlCvSchemeTbl"></div>
+            </div>
+            <div>
+              <h3>2. Ablasi Fitur ML Tradisional vs Fisika Murni &amp; PINN PyTorch</h3>
+              <div class="scroll-tbl" id="mlFeatCompTbl"></div>
+            </div>
+          </div>
+
+          <div style="margin-top:12px;">
+            <h3>3. Ringkasan Protokol Cross-Validation yang Tepat Lintas 3 Dataset EAS</h3>
+            <div class="scroll-tbl" id="mlDatasetCvGuide"></div>
+          </div>
+        </div>
+
         <div class="card">
           <h2>Bagian 4 (P3) — PINN Waktu-Kontinu (<code>torch.autograd</code>) pada UCI 308 Flow Modulation</h2>
           <p class="sub">Dekomposisi masukan laten bersama <code>u(t) ≥ 0</code>, kendala <code>max(u)=1</code> &amp; <code>τ_i ≥ τ_min</code>, verifikasi domain frekuensi di <code>f_b ≈ 0,0768 Hz</code>, serta stabilitas τ_i antar 3 kelas gas berbeda.</p>
@@ -1002,7 +1107,7 @@ function redrawAllVisible() {
   if (t === "tab2" && _lastSignalData) renderDspCharts(_lastSignalData);
   if (t === "tab3" && _lastArrayData) renderArrayCharts(_lastArrayData);
   if (t === "tab4" && window._lastP1Data) renderP1Charts(window._lastP1Data);
-  if (t === "tab5" && window._pinnData) { renderP3Grid(document.getElementById("p2MetricSel").value); renderP4Charts(window._pinnData); }
+  if (t === "tab5" && window._pinnData) { renderP3Grid(document.getElementById("p2MetricSel").value); renderP4Charts(window._pinnData); if (window._lastMlCvData) renderMlCvCharts(window._lastMlCvData); }
   if (t === "tab6" && window._pinnData) renderBonusCharts(window._pinnData);
 }
 window.addEventListener("resize", () => { clearTimeout(window._rsz); window._rsz = setTimeout(redrawAllVisible, 120); });
@@ -1549,12 +1654,15 @@ function renderClassifierFromCache(d) {
     ], { ymin: 0, ymax: 105, xlabel: "Test Batch (1..10)" });
   } else {
     wrap.innerHTML = `
-      <div style="margin-bottom:10px; display:flex; gap:8px; align-items:center;">
-        <label style="font-size:12px; font-weight:700;">Campuran:</label>
-        <select style="width:auto;" onchange="loadClassifier('&mixture='+this.value)">
-          <option value="ethylene_CO" ${d.mixture==='ethylene_CO'?'selected':''}>ethylene_CO</option>
-          <option value="ethylene_methane" ${d.mixture==='ethylene_methane'?'selected':''}>ethylene_methane</option>
-        </select>
+      <div style="margin-bottom:10px; display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap;">
+        <div style="display:flex; gap:8px; align-items:center;">
+          <label style="font-size:12px; font-weight:700;">Campuran:</label>
+          <select style="width:auto;" onchange="loadClassifier('&mixture='+this.value)">
+            <option value="ethylene_CO" ${d.mixture==='ethylene_CO'?'selected':''}>ethylene_CO</option>
+            <option value="ethylene_methane" ${d.mixture==='ethylene_methane'?'selected':''}>ethylene_methane</option>
+          </select>
+        </div>
+        <button class="btn emerald sm" onclick="applyNamedCase('case_ml_cv')">🧪 Buka Lab ML Tradisional + Cross-Validation (Tab 5)</button>
       </div>
       <div class="grid-4" style="margin-bottom:12px;">
         ${d.phases.map(ph => `<div class="kpi"><div class="k-lbl">${ph.name}</div><div class="k-val">${ph.range_s[0]}–${Math.round(ph.range_s[1])}s</div><div class="k-note">${ph.n_1hz} titik · ${ph.role}</div></div>`).join("")}
@@ -2049,8 +2157,135 @@ async function loadPinnTab() {
         <td class="mono">${p4[sampleNames[0]].tau[i].toFixed(2)}</td><td class="mono">${p4[sampleNames[1]].tau[i].toFixed(2)}</td><td class="mono">${p4[sampleNames[2]].tau[i].toFixed(2)}</td>
       </tr>`).join("")}</tbody>
     </table>`;
+  await runMlCvLab();
 }
 document.getElementById("p2MetricSel").addEventListener("change", e => { if (window._pinnData) renderP3Grid(e.target.value); });
+
+// ============================================================================
+// LAB ML TRADISIONAL PHYSICS-INFORMED & CROSS-VALIDATION (UCI 322)
+// ============================================================================
+function renderMlCvCharts(d) {
+  const cfg = d.config, act = d.active, g1 = cfg.gas1_label || "CO";
+  const ac = act.alpha_curve;
+  const xsAlpha = ac.map(r => Math.log10(r.alpha));
+  drawLines(document.getElementById("cvMlAlpha"), [
+    { label: `CV RMSE ${g1} (Pilih α* min)`, x: xsAlpha, y: ac.map(r => r.cv_rmse_co), color: "#38bdf8", points: true, width: 2.3 },
+    { label: `Test RMSE ${g1} (Terkunci)`, x: xsAlpha, y: ac.map(r => r.test_rmse_co), color: "#10b981", points: true, width: 2.0, dash: [5, 3] }
+  ], { xlabel: "log10(α Ridge): -2 (0.01) .. +4 (10000)", vlines: [{ x: Math.log10(act.selected_alpha), label: `α*=${act.selected_alpha}`, color: "#f59e0b" }] });
+
+  const sl = d.slice_1200s;
+  drawLines(document.getElementById("cvMlPred1200"), [
+    { label: `Setpoint ${g1} Asli`, x: sl.t, y: sl.true_co, color: "#94a3b8", width: 2.0 },
+    { label: `Ridge Polos (y)`, x: sl.t, y: sl.raw_co, color: "#f43f5e", width: 1.3, dash: [4, 3] },
+    { label: `Physics-Informed Ridge`, x: sl.t, y: sl.phys_co, color: "#10b981", width: 1.9 }
+  ], { xlabel: "Potongan Uji [25000, 26200) s (Konsentrasi Gas 1 ppm)" });
+
+  const fd = act.fold_details;
+  drawBars(document.getElementById("cvMlFolds"),
+    fd.map(f => `Fold ${f.fold}`),
+    [{ label: `CV RMSE ${g1} per Fold (ppm)`, values: fd.map(f => f.rmse_co), color: cfg.cv_mode === "random" ? "#f43f5e" : "#38bdf8" }]
+  );
+
+  const tw = d.top_weights.co;
+  drawBars(document.getElementById("cvMlWeights"),
+    tw.map(w => w.feature.replace(": y=lnG", ":y").replace(": dy/dt", ":dy").replace(": u_ODE", ":uODE")),
+    [{ label: `|Bobot Standar Ridge| (${g1})`, values: tw.map(w => Math.abs(w.weight)), color: "#a78bfa" }]
+  );
+}
+
+async function runMlCvLab() {
+  const qs = new URLSearchParams({
+    mixture: document.getElementById("mlMixture").value,
+    feature_set: document.getElementById("mlFeatureSet").value,
+    cv_mode: document.getElementById("mlCvMode").value,
+    k_folds: document.getElementById("mlKFolds").value,
+    embargo_s: document.getElementById("mlEmbargo").value,
+    frac: document.getElementById("mlFrac").value,
+  });
+  const ban = document.getElementById("mlCvBanner");
+  ban.className = "banner info";
+  ban.textContent = "Menghitung Ridge Regression berbasis fitur fisika & seluruh skema Cross-Validation...";
+
+  const res = await fetch(`/api/ml_cv_lab?${qs.toString()}`);
+  const d = await res.json();
+  if (d.error) { ban.className = "banner err"; ban.textContent = "Error: " + d.error; return; }
+  window._lastMlCvData = d;
+
+  const cfg = d.config, act = d.active, g1 = cfg.gas1_label || "CO";
+  if (cfg.cv_mode === "random") {
+    ban.className = "banner err";
+    ban.innerHTML = `⚠️ <strong>PERINGATAN DATA LEAKAGE (Random K-Fold CV):</strong> Pada sinyal kontinu 1 Hz, pengacakan titik membuat sampel tetangga (t±1s) bocor antara latih &amp; validasi! Skor CV tampak sangat kecil (<strong>${act.cv_rmse_co} ppm</strong>) padahal di Test Set <code>[24000, akhir] s</code> melonjak ke <strong>${act.test_rmse_co} ppm</strong> (Optimism Gap = <strong>${act.optimism_gap_co >= 0 ? "+" : ""}${act.optimism_gap_co} ppm</strong>) serta memilih &alpha; terlalu kecil (&alpha;*=${act.selected_alpha}). Gunakan <strong>Blocked K-Fold + Embargo</strong> atau <strong>Walk-Forward</strong>!`;
+  } else {
+    const gapTxt = act.optimism_gap_co >= 0 ? `+${act.optimism_gap_co}` : `${act.optimism_gap_co}`;
+    ban.className = "banner ok";
+    ban.innerHTML = `✅ <strong>Validasi Bebas Kebocoran Waktu (${cfg.cv_mode === "blocked" ? "Blocked K-Fold" : "Walk-Forward"}, Embargo ${cfg.embargo_s}s):</strong> Dari <code>${cfg.n_labeled_pool}</code> titik pool latih (<code>[1200, 24000) s</code>), CV memilih <strong>&alpha;* = ${act.selected_alpha}</strong> tanpa pernah melihat Test Set (<code>${cfg.n_test_locked}</code> titik). Fitur <code>${cfg.feature_set}</code> menghasilkan Test RMSE ${g1} = <strong>${act.test_rmse_co} ppm</strong> (R²=${act.test_r2_co}), C2H4 = <strong>${act.test_rmse_eth} ppm</strong> (R²=${act.test_r2_eth}), gap CV→Uji = <code>${gapTxt} ppm</code>.`;
+  }
+
+  document.getElementById("mlCvKpis").innerHTML = `
+    <div class="kpi"><div class="k-lbl">Hiperparameter &alpha;* (via CV)</div><div class="k-val">${act.selected_alpha}</div><div class="k-note">Dipilih murni dari ${cfg.cv_mode} (${d.active.fold_details.length} fold)</div></div>
+    <div class="kpi ${cfg.cv_mode==='random'?'k-rose':'k-amber'}"><div class="k-lbl">CV RMSE (${g1} / C2H4)</div><div class="k-val">${act.cv_rmse_co} / ${act.cv_rmse_eth}</div><div class="k-note">Optimism Gap: ${act.optimism_gap_co >= 0 ? '+' : ''}${act.optimism_gap_co} ppm</div></div>
+    <div class="kpi k-emerald"><div class="k-lbl">Test RMSE &amp; R² (${g1})</div><div class="k-val">${act.test_rmse_co} ppm</div><div class="k-note">R²=${act.test_r2_co} · C2H4: ${act.test_rmse_eth} ppm (R²=${act.test_r2_eth})</div></div>
+    <div class="kpi k-violet"><div class="k-lbl">Effective Lag (${g1} / C2H4)</div><div class="k-val">${act.test_lag_co} / ${act.test_lag_eth} s</div><div class="k-note">Korelasi silang vs setpoint [24000, akhir]</div></div>`;
+
+  renderMlCvCharts(d);
+
+  // Table 1: 3 CV Schemes Comparison
+  document.getElementById("mlCvSchemeTbl").innerHTML = `
+    <table>
+      <thead><tr><th>Skema CV</th><th>Status</th><th>Fold</th><th>&alpha;*</th><th>CV ${g1}</th><th>Uji ${g1}</th><th>Uji C2H4</th><th>Gap (Uji-CV)</th></tr></thead>
+      <tbody>${d.cv_comparison.map(r => `<tr>
+        <td><strong>${r.label}</strong></td>
+        <td><span class="badge ${r.safe_for_timeseries?'b-teal':'b-red'}">${r.safe_for_timeseries?'SAH':'BOCOR'}</span></td>
+        <td class="mono">${r.n_folds}</td><td class="mono">${r.selected_alpha}</td>
+        <td class="mono">${r.cv_rmse_co}</td><td class="mono"><strong>${r.test_rmse_co}</strong></td>
+        <td class="mono">${r.test_rmse_eth}</td>
+        <td class="mono">${r.optimism_gap_co >= 0 ? '+' : ''}${r.optimism_gap_co}</td>
+      </tr>`).join("")}</tbody>
+    </table>`;
+
+  // Table 2: Feature & Model Ablation
+  document.getElementById("mlFeatCompTbl").innerHTML = `
+    <table>
+      <thead><tr><th>Model / Fitur</th><th>Fit</th><th>CV ${g1}</th><th>Uji ${g1}</th><th>Uji C2H4</th><th>R² (${g1}/Et)</th><th>Lag (s)</th></tr></thead>
+      <tbody>${d.feature_comparison.map(r => `<tr ${r.id===cfg.feature_set?'style="background:var(--accent-soft);"':''}>
+        <td><strong>${r.model}</strong></td>
+        <td class="mono">${r.n_features}</td><td class="mono">${r.cv_rmse_co}</td>
+        <td class="mono"><strong>${r.test_rmse_co}</strong></td><td class="mono">${r.test_rmse_eth}</td>
+        <td class="mono">${r.test_r2_co} / ${r.test_r2_eth}</td><td class="mono">${r.lag_co_eth}</td>
+      </tr>`).join("")}</tbody>
+    </table>`;
+
+  // Table 3: Cross-dataset CV protocol summary
+  document.getElementById("mlDatasetCvGuide").innerHTML = `
+    <table>
+      <thead><tr><th>Dataset</th><th>Metode Validasi / CV Sah</th><th>Alasan Fisis &amp; Anti-Leakage</th></tr></thead>
+      <tbody>${d.cross_dataset_cv_guide.map(g => `<tr>
+        <td><strong>${g.dataset}</strong></td>
+        <td><span class="badge b-blue">${g.valid_cv}</span></td>
+        <td>${g.why}</td>
+      </tr>`).join("")}</tbody>
+    </table>`;
+}
+
+["mlMixture", "mlFeatureSet", "mlCvMode", "mlKFolds", "mlEmbargo", "mlFrac"].forEach(id => {
+  document.getElementById(id).addEventListener("change", runMlCvLab);
+});
+document.getElementById("btnRunMlCv").addEventListener("click", runMlCvLab);
+document.getElementById("btnPresetFullCv").addEventListener("click", () => {
+  document.getElementById("mlMixture").value = "ethylene_CO";
+  document.getElementById("mlFeatureSet").value = "phys_ode_inv";
+  document.getElementById("mlCvMode").value = "blocked";
+  document.getElementById("mlEmbargo").value = "60";
+  document.getElementById("mlFrac").value = "1.0";
+  runMlCvLab();
+});
+document.getElementById("btnPresetSparseLeak").addEventListener("click", () => {
+  document.getElementById("mlMixture").value = "ethylene_CO";
+  document.getElementById("mlFeatureSet").value = "phys_ode_inv";
+  document.getElementById("mlCvMode").value = "random";
+  document.getElementById("mlFrac").value = "0.03";
+  runMlCvLab();
+});
 
 // ============================================================================
 // TAB 6: BONUS DRIFT, GALLERY & LIVE UNIT TEST RUNNER
@@ -2134,6 +2369,13 @@ function applyNamedCase(code) {
     switchTab("tab4"); runP1Sim();
   } else if (code === "case_pinn") {
     switchTab("tab5");
+  } else if (code === "case_ml_cv") {
+    const already = !!window._pinnLoaded;
+    switchTab("tab5");
+    setTimeout(() => {
+      document.getElementById("cvLabCard")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (already) runMlCvLab();
+    }, 120);
   } else if (code === "case_bonus") {
     switchTab("tab6");
   }
@@ -2144,6 +2386,7 @@ document.getElementById("btnApplyGlobal").addEventListener("click", () => {
   const t = activeTabId();
   if (t === "tab3") runArrayLab();
   else if (t === "tab4") runP1Sim();
+  else if (t === "tab5") runMlCvLab();
   else { if (t !== "tab2") switchTab("tab2"); runDspLab(); }
 });
 document.getElementById("btnTopCsv").addEventListener("click", () => { window.location.href = `/api/export_csv?${buildDspQuery()}`; });
@@ -2157,6 +2400,7 @@ function buildCommandPaletteItems() {
     { cat: "TAB", title: "3. Array 16-Sensor, Polar Radar & PCA", act: () => switchTab("tab3") },
     { cat: "TAB", title: "4. Bagian 2 (P1): Simulator ODE Chamber", act: () => switchTab("tab4") },
     { cat: "TAB", title: "5. Bagian 3 & 4 (P2/P3): PINN Studio", act: () => switchTab("tab5") },
+    { cat: "TAB", title: "5b. UCI 322: Lab ML Tradisional Physics-Informed & Cross-Validation", act: () => applyNamedCase("case_ml_cv") },
     { cat: "TAB", title: "6. Bonus UCI 270 Drift, Galeri & 38 Uji Unit", act: () => switchTab("tab6") },
     { cat: "PRESET", title: "UCI 322: Audit Kanal ch2 Rusak & 100->1 Hz Anti-Aliasing (39.99 Hz)", act: () => applyNamedCase("case_322_40hz") },
     { cat: "PRESET", title: "UCI 322: Duel Filter Savitzky-Golay vs Butterworth (1 Hz)", act: () => applyNamedCase("case_322_duel") },

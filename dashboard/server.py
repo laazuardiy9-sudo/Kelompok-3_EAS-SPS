@@ -1039,6 +1039,517 @@ def _run_p1_simulation(params: Dict[str, str]) -> Dict[str, Any]:
 
 
 # =============================================================================
+# PHYSICS-INFORMED TRADITIONAL ML & CROSS-VALIDATION LAB (UCI 322)
+# =============================================================================
+
+@lru_cache(maxsize=2)
+def _build_uci322_ml_features(mixture: str = "ethylene_CO") -> Dict[str, Any]:
+    """
+    Derive physics-informed feature matrices on 1 Hz UCI 322 data strictly using
+    causal/Savitzky-Golay signal analysis + frozen Part 2 ODE parameters (fitted on train only):
+      - raw_y:        y_i = ln(G_i)
+      - y_plus_dy:    [y_i, dy_i/dt] via pure-NumPy dsp.savgol_filter(W=15, p=2)
+      - phys_ode_inv: [y_i, dy_i/dt, u_ODE_i] where u_ODE_i = exp((y_i + tau_i(+-)*dy_i/dt - g0_i)/beta_i) - 1
+    """
+    c1 = _get_uci322_1hz(mixture)
+    t = c1["time"]
+    sp = c1["setpoint"]
+    cond = c1["conductance"]
+
+    is_co = "co" in mixture.lower()
+    good_idx = [i for i in range(16) if not (is_co and i == 1)]
+    channels = [f"ch{i + 1}" for i in good_idx]
+
+    y = np.log(np.maximum(cond[:, good_idx], 1e-6))
+    dy = np.column_stack(
+        [dsp.savgol_filter(y[:, j], window_length=15, polyorder=2, deriv=1, delta=1.0) for j in range(y.shape[1])]
+    )
+
+    frozen = _load_json_cached("results/part2_frozen_params.json")
+    pp = frozen.get("physical_params", {}) if is_co else {}
+    if pp and len(pp.get("g0", [])) == len(good_idx):
+        g0 = np.asarray(pp["g0"], dtype=np.float64)
+        beta = np.maximum(np.asarray(pp["beta"], dtype=np.float64), 0.05)
+        tau_up = np.clip(np.asarray(pp["tau_up"], dtype=np.float64), 2.0, 60.0)
+        tau_dn = np.clip(np.asarray(pp["tau_down"], dtype=np.float64), 2.0, 60.0)
+    else:
+        tr_init = (t >= 1200.0) & (t < 24000.0)
+        zero_m = tr_init & (sp[:, 0] == 0.0) & (sp[:, 1] == 0.0)
+        g0 = np.median(y[zero_m], axis=0) if np.any(zero_m) else np.min(y[tr_init], axis=0)
+        beta = np.full(len(good_idx), 0.38, dtype=np.float64)
+        tau_up = np.full(len(good_idx), 15.0, dtype=np.float64)
+        tau_dn = np.full(len(good_idx), 32.0, dtype=np.float64)
+
+    tau_eff = np.where(dy >= 0.0, tau_up[None, :], tau_dn[None, :])
+    y_eq_est = y + tau_eff * dy
+    scaled_arg = np.clip((y_eq_est - g0[None, :]) / beta[None, :], -4.0, 6.0)
+    u_ode_inv = np.exp(scaled_arg) - 1.0
+
+    X_raw = y
+    X_dy = np.hstack([y, dy])
+    X_phys = np.hstack([y, dy, u_ode_inv])
+
+    feat_names = (
+        [f"{c}:y" for c in channels]
+        + [f"{c}:dy/dt" for c in channels]
+        + [f"{c}:u_ODE" for c in channels]
+    )
+
+    return {
+        "t": t,
+        "sp": sp,
+        "channels": channels,
+        "X_raw": X_raw,
+        "X_dy": X_dy,
+        "X_phys": X_phys,
+        "feat_names": feat_names,
+    }
+
+
+def _fit_ridge_closed(
+    X_tr: np.ndarray,
+    C_tr: np.ndarray,
+    X_ev: np.ndarray,
+    alpha: float,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Standardize strictly on training slice and solve multi-output closed-form Ridge."""
+    mu_x = np.mean(X_tr, axis=0)
+    sd_x = np.maximum(np.std(X_tr, axis=0), 1e-6)
+    Z_tr = (X_tr - mu_x) / sd_x
+    Z_ev = (X_ev - mu_x) / sd_x
+
+    c_mu = np.mean(C_tr, axis=0)
+    C_c = C_tr - c_mu
+
+    n_feat = Z_tr.shape[1]
+    A = Z_tr.T @ Z_tr + float(alpha) * np.eye(n_feat, dtype=np.float64)
+    W = np.linalg.solve(A, Z_tr.T @ C_c)
+    pred = np.maximum(Z_ev @ W + c_mu, 0.0)
+    return pred, W
+
+
+def _gas_regression_metrics(
+    C_true: np.ndarray,
+    C_pred: np.ndarray,
+    c_std_ref: np.ndarray,
+    compute_lag: bool = False,
+) -> Dict[str, Any]:
+    rmse_co = float(np.sqrt(np.mean((C_true[:, 0] - C_pred[:, 0]) ** 2)))
+    rmse_eth = float(np.sqrt(np.mean((C_true[:, 1] - C_pred[:, 1]) ** 2)))
+
+    def _r2(yt: np.ndarray, yp: np.ndarray) -> float:
+        ss_res = float(np.sum((yt - yp) ** 2))
+        ss_tot = float(np.sum((yt - np.mean(yt)) ** 2))
+        return 1.0 - ss_res / max(ss_tot, 1e-12)
+
+    norm_mse = float(
+        np.mean(((C_true[:, 0] - C_pred[:, 0]) / max(float(c_std_ref[0]), 1.0)) ** 2)
+        + np.mean(((C_true[:, 1] - C_pred[:, 1]) / max(float(c_std_ref[1]), 1.0)) ** 2)
+    )
+    out: Dict[str, Any] = {
+        "rmse_co": rmse_co,
+        "rmse_eth": rmse_eth,
+        "r2_co": _r2(C_true[:, 0], C_pred[:, 0]),
+        "r2_eth": _r2(C_true[:, 1], C_pred[:, 1]),
+        "norm_mse": norm_mse,
+    }
+    if compute_lag:
+        l_co, _, _, _ = dsp.estimate_lag(C_pred[:, 0], C_true[:, 0], fs=1.0, max_lag_s=120.0, detrend_mean=True, nonnegative_only=False)
+        l_eth, _, _, _ = dsp.estimate_lag(C_pred[:, 1], C_true[:, 1], fs=1.0, max_lag_s=120.0, detrend_mean=True, nonnegative_only=False)
+        out["lag_co"] = float(l_co)
+        out["lag_eth"] = float(l_eth)
+    return out
+
+
+def _make_cv_folds(
+    idx_pool: np.ndarray,
+    block_ids: np.ndarray | None,
+    cv_mode: str,
+    k_folds: int,
+    embargo_s: int,
+) -> List[Tuple[np.ndarray, np.ndarray]]:
+    """
+    Build CV train/val index splits strictly within `[1200, 24000) s`:
+      - `random`: shuffled 1 Hz points (intentionally leaks temporal autocorrelation)
+      - `blocked`: contiguous chronological blocks with +/- embargo_s gap
+      - `walk_forward`: expanding-window forward splits with embargo_s before val block
+    """
+    n = idx_pool.size
+    if cv_mode == "random":
+        rng = np.random.default_rng(2026)
+        perm = rng.permutation(n)
+        chunks = np.array_split(perm, k_folds)
+        folds: List[Tuple[np.ndarray, np.ndarray]] = []
+        for f in range(k_folds):
+            val_pos = np.sort(chunks[f])
+            tr_pos = np.sort(np.concatenate([chunks[j] for j in range(k_folds) if j != f]))
+            folds.append((idx_pool[tr_pos], idx_pool[val_pos]))
+        return folds
+
+    # Chronological chunks respecting contiguous 200s blocks if sparse fraction
+    if block_ids is not None:
+        uniq_b = np.unique(block_ids)
+        n_groups = max(2, min(k_folds + (1 if cv_mode == "walk_forward" else 0), uniq_b.size))
+        b_splits = np.array_split(uniq_b, n_groups)
+        group_masks = [np.isin(block_ids, grp) for grp in b_splits]
+    else:
+        n_groups = k_folds + (1 if cv_mode == "walk_forward" else 0)
+        pos_splits = np.array_split(np.arange(n), n_groups)
+        group_masks = []
+        for sp_arr in pos_splits:
+            m = np.zeros(n, dtype=bool)
+            m[sp_arr] = True
+            group_masks.append(m)
+
+    folds = []
+    if cv_mode == "walk_forward":
+        for f in range(1, len(group_masks)):
+            m_val = group_masks[f]
+            val_pos = np.where(m_val)[0]
+            val_min_t = int(idx_pool[val_pos[0]])
+            m_tr = np.zeros(n, dtype=bool)
+            for j in range(f):
+                m_tr |= group_masks[j]
+            if embargo_s > 0:
+                m_tr &= idx_pool <= (val_min_t - embargo_s)
+            tr_pos = np.where(m_tr)[0]
+            if tr_pos.size >= 20 and val_pos.size >= 20:
+                folds.append((idx_pool[tr_pos], idx_pool[val_pos]))
+    else:  # blocked
+        for f in range(len(group_masks)):
+            m_val = group_masks[f]
+            val_pos = np.where(m_val)[0]
+            t_lo = int(idx_pool[val_pos[0]])
+            t_hi = int(idx_pool[val_pos[-1]])
+            m_tr = ~m_val
+            if embargo_s > 0:
+                near_gap = (idx_pool >= (t_lo - embargo_s)) & (idx_pool <= (t_hi + embargo_s))
+                m_tr &= ~near_gap
+            tr_pos = np.where(m_tr)[0]
+            if tr_pos.size >= 20 and val_pos.size >= 20:
+                folds.append((idx_pool[tr_pos], idx_pool[val_pos]))
+    return folds
+
+
+def _run_ml_cv_lab(params: Dict[str, str]) -> Dict[str, Any]:
+    """Evaluate physics-informed traditional ML (Ridge) + Cross-Validation schemes on UCI 322."""
+    mixture = params.get("mixture", "ethylene_CO")
+    feature_set = params.get("feature_set", "phys_ode_inv")
+    if feature_set not in ("raw_y", "y_plus_dy", "phys_ode_inv"):
+        feature_set = "phys_ode_inv"
+    cv_mode = params.get("cv_mode", "blocked")
+    if cv_mode not in ("blocked", "walk_forward", "random"):
+        cv_mode = "blocked"
+    k_folds = max(3, min(8, int(params.get("k_folds", "5"))))
+    embargo_s = max(0, min(180, int(params.get("embargo_s", "60"))))
+    frac_str = params.get("frac", "1.0")
+    if frac_str not in ("1.0", "0.1", "0.03"):
+        frac_str = "1.0"
+    frac = float(frac_str)
+
+    ds = _build_uci322_ml_features(mixture=mixture)
+    t = ds["t"]
+    sp = ds["sp"]
+    channels = ds["channels"]
+    feat_map = {
+        "raw_y": ds["X_raw"],
+        "y_plus_dy": ds["X_dy"],
+        "phys_ode_inv": ds["X_phys"],
+    }
+
+    idx_full_tr = np.where((t >= 1200.0) & (t < 24000.0))[0]
+    idx_test = np.where(t >= 24000.0)[0]
+
+    # Respect 200 s sequential block sampling when sparse label fraction is chosen
+    if frac < 1.0:
+        block_len = 200
+        n_blocks = idx_full_tr.size // block_len
+        k_blocks = max(3, int(round(frac * n_blocks)))
+        rng = np.random.default_rng(2026)
+        chosen_blocks = np.sort(rng.choice(n_blocks, size=min(k_blocks, n_blocks), replace=False))
+        idx_pool_list = []
+        blk_ids_list = []
+        for b in chosen_blocks:
+            sl = idx_full_tr[b * block_len : (b + 1) * block_len]
+            idx_pool_list.append(sl)
+            blk_ids_list.append(np.full(sl.size, b, dtype=np.int32))
+        idx_pool = np.concatenate(idx_pool_list)
+        block_ids = np.concatenate(blk_ids_list)
+    else:
+        idx_pool = idx_full_tr
+        block_ids = None
+
+    c_std_tr = np.maximum(np.std(sp[idx_pool], axis=0), 1.0)
+    alphas = [0.01, 0.1, 1.0, 10.0, 100.0, 1000.0, 10000.0]
+
+    def _eval_scheme(X_all: np.ndarray, mode: str, emb: int) -> Dict[str, Any]:
+        folds = _make_cv_folds(idx_pool, block_ids, cv_mode=mode, k_folds=k_folds, embargo_s=emb)
+        curve = []
+        best_alpha = alphas[2]
+        best_nmse = float("inf")
+        best_fold_details: List[Dict[str, Any]] = []
+
+        for alpha in alphas:
+            f_rows = []
+            for f_idx, (tr_i, va_i) in enumerate(folds):
+                pred_va, _ = _fit_ridge_closed(X_all[tr_i], sp[tr_i], X_all[va_i], alpha)
+                m_va = _gas_regression_metrics(sp[va_i], pred_va, c_std_tr, compute_lag=False)
+                f_rows.append({
+                    "fold": f_idx + 1,
+                    "n_train": int(tr_i.size),
+                    "n_val": int(va_i.size),
+                    "t_val_range": [float(t[va_i[0]]), float(t[va_i[-1]])],
+                    "rmse_co": round(m_va["rmse_co"], 2),
+                    "rmse_eth": round(m_va["rmse_eth"], 3),
+                    "r2_co": round(m_va["r2_co"], 4),
+                    "norm_mse": round(m_va["norm_mse"], 4),
+                })
+
+            cv_rmse_co = float(np.mean([r["rmse_co"] for r in f_rows]))
+            cv_rmse_eth = float(np.mean([r["rmse_eth"] for r in f_rows]))
+            cv_nmse = float(np.mean([r["norm_mse"] for r in f_rows]))
+
+            # Test metrics evaluated ONLY for plotting CV-vs-Test curve (selection NEVER looks at test!)
+            pred_te_a, _ = _fit_ridge_closed(X_all[idx_pool], sp[idx_pool], X_all[idx_test], alpha)
+            m_te_a = _gas_regression_metrics(sp[idx_test], pred_te_a, c_std_tr, compute_lag=False)
+
+            curve.append({
+                "alpha": alpha,
+                "cv_rmse_co": round(cv_rmse_co, 2),
+                "cv_rmse_eth": round(cv_rmse_eth, 3),
+                "cv_norm_mse": round(cv_nmse, 4),
+                "test_rmse_co": round(m_te_a["rmse_co"], 2),
+                "test_rmse_eth": round(m_te_a["rmse_eth"], 3),
+            })
+
+            if cv_nmse < best_nmse:
+                best_nmse = cv_nmse
+                best_alpha = alpha
+                best_fold_details = f_rows
+
+        pred_te, W_final = _fit_ridge_closed(X_all[idx_pool], sp[idx_pool], X_all[idx_test], best_alpha)
+        m_te = _gas_regression_metrics(sp[idx_test], pred_te, c_std_tr, compute_lag=True)
+        best_cv_row = next(r for r in curve if r["alpha"] == best_alpha)
+        return {
+            "mode": mode,
+            "embargo_s": emb,
+            "n_folds_actual": len(folds),
+            "selected_alpha": best_alpha,
+            "cv_rmse_co": best_cv_row["cv_rmse_co"],
+            "cv_rmse_eth": best_cv_row["cv_rmse_eth"],
+            "test_rmse_co": round(m_te["rmse_co"], 2),
+            "test_rmse_eth": round(m_te["rmse_eth"], 3),
+            "test_r2_co": round(m_te["r2_co"], 4),
+            "test_r2_eth": round(m_te["r2_eth"], 4),
+            "test_lag_co": round(m_te["lag_co"], 1),
+            "test_lag_eth": round(m_te["lag_eth"], 1),
+            "optimism_gap_co": round(m_te["rmse_co"] - best_cv_row["cv_rmse_co"], 2),
+            "alpha_curve": curve,
+            "fold_details": best_fold_details,
+            "pred_test": pred_te,
+            "weights": W_final,
+        }
+
+    X_active = feat_map[feature_set]
+    active_res = _eval_scheme(X_active, cv_mode, embargo_s)
+
+    # Compare all 3 CV schemes side-by-side at current feature_set & fraction
+    cv_schemes_res = []
+    for m_name, m_label, m_emb in [
+        ("random", "Random K-Fold (Bocor / Leakage!)", 0),
+        ("blocked", f"Blocked Time-Series K-Fold (+Embargo {embargo_s}s)", embargo_s),
+        ("walk_forward", f"Walk-Forward Expanding (+Embargo {embargo_s}s)", embargo_s),
+    ]:
+        r_s = active_res if (m_name == cv_mode and m_emb == embargo_s) else _eval_scheme(X_active, m_name, m_emb)
+        cv_schemes_res.append({
+            "mode": m_name,
+            "label": m_label,
+            "n_folds": r_s["n_folds_actual"],
+            "selected_alpha": r_s["selected_alpha"],
+            "cv_rmse_co": r_s["cv_rmse_co"],
+            "test_rmse_co": r_s["test_rmse_co"],
+            "cv_rmse_eth": r_s["cv_rmse_eth"],
+            "test_rmse_eth": r_s["test_rmse_eth"],
+            "optimism_gap_co": r_s["optimism_gap_co"],
+            "safe_for_timeseries": m_name != "random",
+        })
+
+    # Compare Raw ML vs +SG Deriv vs Physics-Informed Ridge vs PINN NN & Physics-Only
+    raw_res = active_res if feature_set == "raw_y" else _eval_scheme(feat_map["raw_y"], cv_mode, embargo_s)
+    dy_res = active_res if feature_set == "y_plus_dy" else _eval_scheme(feat_map["y_plus_dy"], cv_mode, embargo_s)
+    phys_res = active_res if feature_set == "phys_ode_inv" else _eval_scheme(feat_map["phys_ode_inv"], cv_mode, embargo_s)
+
+    feature_comp = [
+        {
+            "id": "raw_y",
+            "model": "ML Tradisional Polos: Ridge(y_i)",
+            "n_features": int(feat_map["raw_y"].shape[1]),
+            "alpha": raw_res["selected_alpha"],
+            "cv_rmse_co": raw_res["cv_rmse_co"],
+            "test_rmse_co": raw_res["test_rmse_co"],
+            "test_rmse_eth": raw_res["test_rmse_eth"],
+            "test_r2_co": raw_res["test_r2_co"],
+            "test_r2_eth": raw_res["test_r2_eth"],
+            "lag_co_eth": f"{raw_res['test_lag_co']} / {raw_res['test_lag_eth']}",
+        },
+        {
+            "id": "y_plus_dy",
+            "model": "ML Tradisional + Turunan SG: Ridge([y, dy/dt])",
+            "n_features": int(feat_map["y_plus_dy"].shape[1]),
+            "alpha": dy_res["selected_alpha"],
+            "cv_rmse_co": dy_res["cv_rmse_co"],
+            "test_rmse_co": dy_res["test_rmse_co"],
+            "test_rmse_eth": dy_res["test_rmse_eth"],
+            "test_r2_co": dy_res["test_r2_co"],
+            "test_r2_eth": dy_res["test_r2_eth"],
+            "lag_co_eth": f"{dy_res['test_lag_co']} / {dy_res['test_lag_eth']}",
+        },
+        {
+            "id": "phys_ode_inv",
+            "model": "ML Tradisional Physics-Informed: Ridge([y, dy/dt, u_ODE_inv])",
+            "n_features": int(feat_map["phys_ode_inv"].shape[1]),
+            "alpha": phys_res["selected_alpha"],
+            "cv_rmse_co": phys_res["cv_rmse_co"],
+            "test_rmse_co": phys_res["test_rmse_co"],
+            "test_rmse_eth": phys_res["test_rmse_eth"],
+            "test_r2_co": phys_res["test_r2_co"],
+            "test_r2_eth": phys_res["test_r2_eth"],
+            "lag_co_eth": f"{phys_res['test_lag_co']} / {phys_res['test_lag_eth']}",
+        },
+    ]
+
+    is_co = "co" in mixture.lower()
+    if is_co:
+        p3 = _load_json_cached("results/part3_results.json")
+        po = p3.get("physics_only", {})
+        nn0 = p3.get(f"{frac_str}_0", {})
+        nn_phys = p3.get(f"{frac_str}_1" if frac < 1.0 else "1.0_0.001", {})
+        if nn0:
+            feature_comp.append({
+                "id": "nn_data_only",
+                "model": f"Neural Net Data-Saja (Part 3, frac={frac_str}, lam=0)",
+                "n_features": 465,
+                "alpha": "MLP 31s",
+                "cv_rmse_co": "—",
+                "test_rmse_co": round(float(nn0["rmse_ppm"][0]), 2),
+                "test_rmse_eth": round(float(nn0["rmse_ppm"][1]), 3),
+                "test_r2_co": round(float(nn0["r2"][0]), 4),
+                "test_r2_eth": round(float(nn0["r2"][1]), 4),
+                "lag_co_eth": f"{nn0['lag_s'][0]} / {nn0['lag_s'][1]}",
+            })
+        if nn_phys:
+            lam_lbl = "1" if frac < 1.0 else "0.001"
+            feature_comp.append({
+                "id": "pinn_nn",
+                "model": f"PINN PyTorch (Part 3, frac={frac_str}, lam={lam_lbl})",
+                "n_features": 465,
+                "alpha": f"λ={lam_lbl}",
+                "cv_rmse_co": "—",
+                "test_rmse_co": round(float(nn_phys["rmse_ppm"][0]), 2),
+                "test_rmse_eth": round(float(nn_phys["rmse_ppm"][1]), 3),
+                "test_r2_co": round(float(nn_phys["r2"][0]), 4),
+                "test_r2_eth": round(float(nn_phys["r2"][1]), 4),
+                "lag_co_eth": f"{nn_phys['lag_s'][0]} / {nn_phys['lag_s'][1]}",
+            })
+        if po:
+            feature_comp.append({
+                "id": "physics_only",
+                "model": "Baseline Fisika Murni Tanpa ML (min_c sum r_i^2)",
+                "n_features": 15,
+                "alpha": "—",
+                "cv_rmse_co": "—",
+                "test_rmse_co": round(float(po["rmse_ppm"][0]), 2),
+                "test_rmse_eth": round(float(po["rmse_ppm"][1]), 3),
+                "test_r2_co": round(float(po["r2"][0]), 4),
+                "test_r2_eth": round(float(po["r2"][1]), 4),
+                "lag_co_eth": f"{po['lag_s'][0]} / {po['lag_s'][1]}",
+            })
+
+    # Top physics-informed weights for interpretability (using active model weights)
+    W_act = active_res["weights"]
+    n_c = len(channels)
+    if feature_set == "raw_y":
+        names_active = [f"{c}: y=lnG" for c in channels]
+    elif feature_set == "y_plus_dy":
+        names_active = [f"{c}: y=lnG" for c in channels] + [f"{c}: dy/dt" for c in channels]
+    else:
+        names_active = [f"{c}: y=lnG" for c in channels] + [f"{c}: dy/dt" for c in channels] + [f"{c}: u_ODE" for c in channels]
+
+    order_co = np.argsort(np.abs(W_act[:, 0]))[::-1][:8]
+    order_eth = np.argsort(np.abs(W_act[:, 1]))[::-1][:8]
+    top_weights = {
+        "co": [{"feature": names_active[i], "weight": round(float(W_act[i, 0]), 2)} for i in order_co],
+        "eth": [{"feature": names_active[i], "weight": round(float(W_act[i, 1]), 3)} for i in order_eth],
+    }
+
+    # Test slice [25000, 26200) s (or first 1200 s of test) downsampled 2x for fast sharp charting
+    s0 = 1000 if idx_test.size > 2200 else 0
+    s1 = min(idx_test.size, s0 + 1200)
+    idx_slice_te = np.arange(s0, s1, 2)
+    t_slice = t[idx_test[idx_slice_te]]
+    sp_slice = sp[idx_test[idx_slice_te]]
+    raw_slice = raw_res["pred_test"][idx_slice_te]
+    phys_slice = phys_res["pred_test"][idx_slice_te]
+
+    return {
+        "config": {
+            "mixture": mixture,
+            "gas1_label": "CO" if is_co else "CH4",
+            "feature_set": feature_set,
+            "cv_mode": cv_mode,
+            "k_folds": k_folds,
+            "embargo_s": embargo_s,
+            "frac": frac_str,
+            "n_labeled_pool": int(idx_pool.size),
+            "n_test_locked": int(idx_test.size),
+        },
+        "active": {
+            "selected_alpha": active_res["selected_alpha"],
+            "cv_rmse_co": active_res["cv_rmse_co"],
+            "cv_rmse_eth": active_res["cv_rmse_eth"],
+            "test_rmse_co": active_res["test_rmse_co"],
+            "test_rmse_eth": active_res["test_rmse_eth"],
+            "test_r2_co": active_res["test_r2_co"],
+            "test_r2_eth": active_res["test_r2_eth"],
+            "test_lag_co": active_res["test_lag_co"],
+            "test_lag_eth": active_res["test_lag_eth"],
+            "optimism_gap_co": active_res["optimism_gap_co"],
+            "alpha_curve": active_res["alpha_curve"],
+            "fold_details": active_res["fold_details"],
+        },
+        "cv_comparison": cv_schemes_res,
+        "feature_comparison": feature_comp,
+        "top_weights": top_weights,
+        "slice_1200s": {
+            "t": [round(float(v), 1) for v in t_slice],
+            "true_co": [round(float(v), 2) for v in sp_slice[:, 0]],
+            "true_eth": [round(float(v), 3) for v in sp_slice[:, 1]],
+            "raw_co": [round(float(v), 2) for v in raw_slice[:, 0]],
+            "raw_eth": [round(float(v), 3) for v in raw_slice[:, 1]],
+            "phys_co": [round(float(v), 2) for v in phys_slice[:, 0]],
+            "phys_eth": [round(float(v), 3) for v in phys_slice[:, 1]],
+        },
+        "cross_dataset_cv_guide": [
+            {
+                "dataset": "#1 UCI 308 (58 sampel eksperimen)",
+                "valid_cv": "Leave-One-Out CV / Stratified K-Fold CV",
+                "why": "Setiap pengukuran (300 s) adalah eksperimen terpisah, sehingga antar-sampel relatif independen. Istilah 'CV=0,1077' di Part 4 adalah Coefficient of Variation (SD/mean) tau_i, bukan Cross-Validation.",
+            },
+            {
+                "dataset": "#2 UCI 322 (11,7 jam kontinu @ 1 Hz)",
+                "valid_cv": "Blocked Time-Series K-Fold (+Embargo >= 60 s) / Walk-Forward",
+                "why": "Autokorelasi 1 s + jendela filter menyebabkan Random K-Fold CV mengalami kebocoran (optimism gap besar). Blok berurutan + embargo mencegah kebocoran ke masa depan.",
+            },
+            {
+                "dataset": "#3 UCI 270 (10 Batch kronologis 36 bulan)",
+                "valid_cv": "Forward-Batch / Group-by-Batch CV (B1-2 latih, B3-10 uji)",
+                "why": "Setiap batch mewakili periode usia sensor. Mencampur sampel B1..B10 di Random CV menyembunyikan masalah drift jangka panjang.",
+            },
+        ],
+    }
+
+
+# =============================================================================
 # LIVE DSP UNIT TEST RUNNER & GNUPLOT SCRIPT GENERATOR
 # =============================================================================
 
@@ -1514,6 +2025,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     "bonus_uci270": _load_json_cached("results/bonus_uci270_summary.json"),
                     "ema_taus": {str(a): round(float(ema_tau_from_alpha(a, ts=1.0)), 3) for a in (0.001, 0.01, 0.1)},
                 })
+                return
+
+            if path == "/api/ml_cv_lab":
+                self._send_json(_run_ml_cv_lab(qs))
                 return
 
             if path == "/api/run_tests":
