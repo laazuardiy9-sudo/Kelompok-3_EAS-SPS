@@ -381,10 +381,21 @@ def _apply_single_filter(
             delay_est = 0.5 * (taps - 1) / fs
         scipy_err = float(np.max(np.abs(y_filt - y_sp)))
     elif engine == "butter":
-        kind_b = "highpass" if filter_kind == "highpass" else "lowpass"
-        b_coeff, a_coeff = dsp.butter(order, fc_l, fs=fs, kind=kind_b)
-        b_sp, a_sp = sp_signal.butter(order, fc_l, btype=kind_b, fs=fs)
-        if zero_phase and n > 3 * (order + 1) + 2:
+        if filter_kind in ("bandpass", "bp") and fc_h > fc_l + 1e-4:
+            b_lp, a_lp = dsp.butter(order, fc_h, fs=fs, kind="lowpass")
+            b_hp, a_hp = dsp.butter(order, fc_l, fs=fs, kind="highpass")
+            b_coeff = dsp.convolve(b_lp, b_hp, mode="full")
+            a_coeff = dsp.convolve(a_lp, a_hp, mode="full")
+            b_spl, a_spl = sp_signal.butter(order, fc_h, btype="lowpass", fs=fs)
+            b_sph, a_sph = sp_signal.butter(order, fc_l, btype="highpass", fs=fs)
+            b_sp = sp_signal.convolve(b_spl, b_sph, mode="full")
+            a_sp = sp_signal.convolve(a_spl, a_sph, mode="full")
+        else:
+            kind_b = "highpass" if filter_kind == "highpass" else "lowpass"
+            b_coeff, a_coeff = dsp.butter(order, fc_l, fs=fs, kind=kind_b)
+            b_sp, a_sp = sp_signal.butter(order, fc_l, btype=kind_b, fs=fs)
+        pad_n = 3 * max(len(b_coeff), len(a_coeff)) + 2
+        if zero_phase and n > pad_n:
             y_filt = dsp.filtfilt(b_coeff, a_coeff, x)
             y_sp = sp_signal.filtfilt(b_sp, a_sp, x)
         else:
@@ -419,8 +430,8 @@ def _compute_spectrum(
     if method == "rfft":
         f_p, p_p = dsp.periodogram(x, fs=fs, win=spec_win, detrend="constant", scaling="spectrum")
         return f_p, np.sqrt(np.maximum(p_p, 1e-30))
-    nperseg = min(1024 if fs >= 25.0 else 256, max(32, n // 3))
-    return dsp.welch(x, fs=fs, nperseg=nperseg, noverlap=nperseg // 2, win=spec_win, detrend="constant")
+    nperseg = min(1024 if fs >= 25.0 else 256, max(16, n // 3))
+    return dsp.welch(x, fs=fs, nperseg=nperseg, noverlap=None, win=spec_win, detrend="constant")
 
 
 def _band_power_db(freqs: np.ndarray, spec: np.ndarray, f_lo: float, f_hi: float) -> float:
@@ -460,6 +471,7 @@ def _load_signal_slice(params: Dict[str, str]) -> Dict[str, Any]:
         x_b_raw = ds["series"][sample_idx, channel_b][mask]
         m_meta = ds["sample_meta"][sample_idx]
         sp_label = f"Sensor S{channel_b + 1}"
+        sp_slice = None
         extra_info = {
             "sample_label": m_meta["lab"],
             "exp_id": m_meta["exp"],
@@ -482,6 +494,7 @@ def _load_signal_slice(params: Dict[str, str]) -> Dict[str, Any]:
         t = t_full[mask]
         x_raw = d100["conductance"][mask, channel]
         x_b_raw = d100["conductance"][mask, channel_b]
+        sp_slice = d100["setpoint"][mask]
         sp_label = f"ch{channel_b + 1}"
         if unit == "resistance_kohm":
             x_raw = 40000.0 / np.where(np.abs(x_raw) > 1e-3, x_raw, 1e-3)
@@ -496,7 +509,7 @@ def _load_signal_slice(params: Dict[str, str]) -> Dict[str, Any]:
             "audit_status": "danger" if is_fault else "warn",
             "audit_msg": (
                 f"Kanal ch2 RUSAK terdeteksi pada {mixture}!" if is_fault
-                else f"Audit Raw 100 Hz ({mixture}): Terdeteksi jitter dt=0 & dt=0.02s serta garis interferensi 39.99 Hz -> wajib anti-aliasing sebelum desimasi ke 1 Hz."
+                else f"Audit Raw 100 Hz ({mixture}, 2000s awal): Terdeteksi {d100['n_duplicates']} duplikat (dt=0) & {d100['n_skipped']} terlewat (dt>=0.015s) serta garis interferensi 39.99 Hz -> wajib anti-aliasing sebelum 1 Hz."
             ),
         }
     else:
@@ -511,6 +524,7 @@ def _load_signal_slice(params: Dict[str, str]) -> Dict[str, Any]:
         t = t_full[mask]
         x_raw = c1["conductance"][mask, channel]
         x_b_raw = c1["conductance"][mask, channel_b]
+        sp_slice = c1["setpoint"][mask]
         sp_label = f"ch{channel_b + 1}"
         if unit == "resistance_kohm":
             x_raw = 40000.0 / np.where(np.abs(x_raw) > 1e-3, x_raw, 1e-3)
@@ -533,6 +547,7 @@ def _load_signal_slice(params: Dict[str, str]) -> Dict[str, Any]:
         "t": t,
         "x_raw": x_raw,
         "x_b_raw": x_b_raw,
+        "sp": sp_slice,
         "fs": fs,
         "channel": channel,
         "channel_b": channel_b,
@@ -590,10 +605,12 @@ def _run_signal_pipeline(params: Dict[str, str], max_pts: int = 900) -> Dict[str
             x_raw, fs, engine_b, win_b, poly, 0, filter_kind, fc_b, fc_high, order_b, zero_phase, spec_win
         )
 
-    # Derivative comparison (Bagian 1.4)
+    # Derivative comparison (Bagian 1.4 — honors sidebar Window M & Polyorder when savgol active)
     n = x_raw.size
-    sg_w = min(15 if fs <= 5.0 else 51, n if n % 2 == 1 else max(5, n - 1))
-    dy_sg = dsp.savgol_filter(x_raw, sg_w, min(2, sg_w - 1), deriv=1, delta=1.0 / fs)
+    win_req = win_sz if (engine == "savgol") else (15 if fs <= 5.0 else 51)
+    sg_w = max(5, min(win_req if win_req % 2 == 1 else win_req + 1, n if n % 2 == 1 else max(5, n - 1)))
+    sg_p = max(2, min(poly, sg_w - 1))
+    dy_sg = dsp.savgol_filter(x_raw, sg_w, sg_p, deriv=1, delta=1.0 / fs)
     dy_fd = np.diff(x_raw, prepend=x_raw[0]) * fs
     deriv_rough_ratio = float(np.std(np.diff(dy_sg)) / max(np.std(np.diff(dy_fd)), 1e-15))
 
@@ -655,6 +672,18 @@ def _run_signal_pipeline(params: Dict[str, str], max_pts: int = 900) -> Dict[str
         max_lag_s = min(120.0, 0.25 * (t[-1] - t[0]))
         lag_s, peak_xcorr, _, _ = dsp.estimate_lag(y_filt, x_b_raw, fs=fs, max_lag_s=max_lag_s, nonnegative_only=True)
         corr_ab = float(np.corrcoef(y_filt, x_b_raw)[0, 1])
+
+    sp_lag_level_s = None
+    sp_lag_deriv_s = None
+    if sl["sp"] is not None and fs <= 5.0 and n > 200:
+        sp0 = sl["sp"][:, 0] / max(float(np.max(sl["sp"][:, 0])), 1e-9)
+        sp1 = sl["sp"][:, 1] / max(float(np.max(sl["sp"][:, 1])), 1e-9)
+        sp_comb = sp0 + sp1
+        if float(np.std(sp_comb)) > 1e-6 and float(np.std(sl["x_raw"])) > 1e-6:
+            sp_lag_level_s, _, _, _ = dsp.estimate_lag(sl["x_raw"], sp_comb, fs=fs, max_lag_s=80.0, nonnegative_only=True)
+            dsp_dt = np.diff(sp_comb, prepend=sp_comb[0]) * fs
+            if float(np.std(dsp_dt)) > 1e-9 and float(np.std(dy_sg)) > 1e-9:
+                sp_lag_deriv_s, _, _, _ = dsp.estimate_lag(dy_sg, dsp_dt, fs=fs, max_lag_s=60.0, nonnegative_only=True)
 
     # Optional 2D STFT Spectrogram
     stft_data = None
@@ -749,7 +778,11 @@ def _run_signal_pipeline(params: Dict[str, str], max_pts: int = 900) -> Dict[str
             "p_band_raw_db": p_band_raw_db,
             "p_band_filt_db": p_band_filt_db,
             "delta_pb_db": delta_pb_db,
+            "deriv_sg_win": sg_w,
+            "deriv_sg_poly": sg_p,
             "deriv_sg_vs_fd_rough_ratio": round(deriv_rough_ratio, 5),
+            "sp_lag_level_s": round(sp_lag_level_s, 1) if sp_lag_level_s is not None else None,
+            "sp_lag_deriv_s": round(sp_lag_deriv_s, 1) if sp_lag_deriv_s is not None else None,
             "scipy_max_abs_err": scipy_err,
         },
         "duel_b": duel_metrics,
@@ -1004,6 +1037,13 @@ def _run_p1_simulation(params: Dict[str, str]) -> Dict[str, Any]:
     r2_slice = 1.0 - ss_res / max(ss_tot, 1e-12)
     rmse_slice = float(np.sqrt(np.mean((y_true - y_sim) ** 2)))
 
+    p1_metrics = _load_json_cached("results/part1_metrics.json")
+    p1_row = None
+    for row in p1_metrics.get("step_response_and_lag", {}).get("per_sensor", []):
+        if row.get("channel") == ch_name:
+            p1_row = row
+            break
+
     return {
         "channel": ch_name,
         "params_used": {
@@ -1033,6 +1073,8 @@ def _run_p1_simulation(params: Dict[str, str]) -> Dict[str, Any]:
             "c_ch_X": [round(float(v), 2) for v in c_ch[:, 0]],
             "c_ch_E": [round(float(v), 3) for v in c_ch[:, 1]],
         },
+        "part1_step_ref": p1_row,
+        "frozen_summary": frozen.get("summary", {}),
         "part2_metrics": p2_metrics,
         "low_r2_diagnosis": frozen.get("low_r2_diagnosis", {}),
     }
@@ -1106,25 +1148,30 @@ def _build_uci322_ml_features(mixture: str = "ethylene_CO") -> Dict[str, Any]:
     }
 
 
-def _fit_ridge_closed(
+def _prep_ridge_cache(
     X_tr: np.ndarray,
     C_tr: np.ndarray,
     X_ev: np.ndarray,
-    alpha: float,
-) -> Tuple[np.ndarray, np.ndarray]:
-    """Standardize strictly on training slice and solve multi-output closed-form Ridge."""
+) -> Dict[str, Any]:
+    """Precompute standardized XtX and XtY once per fold so alpha sweeps are instant."""
     mu_x = np.mean(X_tr, axis=0)
     sd_x = np.maximum(np.std(X_tr, axis=0), 1e-6)
     Z_tr = (X_tr - mu_x) / sd_x
     Z_ev = (X_ev - mu_x) / sd_x
-
     c_mu = np.mean(C_tr, axis=0)
     C_c = C_tr - c_mu
+    return {
+        "XtX": Z_tr.T @ Z_tr,
+        "XtY": Z_tr.T @ C_c,
+        "Z_ev": Z_ev,
+        "c_mu": c_mu,
+        "eye": np.eye(Z_tr.shape[1], dtype=np.float64),
+    }
 
-    n_feat = Z_tr.shape[1]
-    A = Z_tr.T @ Z_tr + float(alpha) * np.eye(n_feat, dtype=np.float64)
-    W = np.linalg.solve(A, Z_tr.T @ C_c)
-    pred = np.maximum(Z_ev @ W + c_mu, 0.0)
+
+def _solve_ridge_cached(cache: Dict[str, Any], alpha: float) -> Tuple[np.ndarray, np.ndarray]:
+    W = np.linalg.solve(cache["XtX"] + float(alpha) * cache["eye"], cache["XtY"])
+    pred = np.maximum(cache["Z_ev"] @ W + cache["c_mu"], 0.0)
     return pred, W
 
 
@@ -1284,15 +1331,20 @@ def _run_ml_cv_lab(params: Dict[str, str]) -> Dict[str, Any]:
 
     def _eval_scheme(X_all: np.ndarray, mode: str, emb: int) -> Dict[str, Any]:
         folds = _make_cv_folds(idx_pool, block_ids, cv_mode=mode, k_folds=k_folds, embargo_s=emb)
+        fold_caches = [(_prep_ridge_cache(X_all[tr_i], sp[tr_i], X_all[va_i]), tr_i, va_i) for tr_i, va_i in folds]
+        pool_cache = _prep_ridge_cache(X_all[idx_pool], sp[idx_pool], X_all[idx_test])
+
         curve = []
         best_alpha = alphas[2]
         best_nmse = float("inf")
         best_fold_details: List[Dict[str, Any]] = []
+        pred_te_best = None
+        W_best = None
 
         for alpha in alphas:
             f_rows = []
-            for f_idx, (tr_i, va_i) in enumerate(folds):
-                pred_va, _ = _fit_ridge_closed(X_all[tr_i], sp[tr_i], X_all[va_i], alpha)
+            for f_idx, (fc, tr_i, va_i) in enumerate(fold_caches):
+                pred_va, _ = _solve_ridge_cached(fc, alpha)
                 m_va = _gas_regression_metrics(sp[va_i], pred_va, c_std_tr, compute_lag=False)
                 f_rows.append({
                     "fold": f_idx + 1,
@@ -1310,7 +1362,7 @@ def _run_ml_cv_lab(params: Dict[str, str]) -> Dict[str, Any]:
             cv_nmse = float(np.mean([r["norm_mse"] for r in f_rows]))
 
             # Test metrics evaluated ONLY for plotting CV-vs-Test curve (selection NEVER looks at test!)
-            pred_te_a, _ = _fit_ridge_closed(X_all[idx_pool], sp[idx_pool], X_all[idx_test], alpha)
+            pred_te_a, W_a = _solve_ridge_cached(pool_cache, alpha)
             m_te_a = _gas_regression_metrics(sp[idx_test], pred_te_a, c_std_tr, compute_lag=False)
 
             curve.append({
@@ -1326,9 +1378,12 @@ def _run_ml_cv_lab(params: Dict[str, str]) -> Dict[str, Any]:
                 best_nmse = cv_nmse
                 best_alpha = alpha
                 best_fold_details = f_rows
+                pred_te_best = pred_te_a
+                W_best = W_a
 
-        pred_te, W_final = _fit_ridge_closed(X_all[idx_pool], sp[idx_pool], X_all[idx_test], best_alpha)
-        m_te = _gas_regression_metrics(sp[idx_test], pred_te, c_std_tr, compute_lag=True)
+        if pred_te_best is None or W_best is None:
+            pred_te_best, W_best = _solve_ridge_cached(pool_cache, best_alpha)
+        m_te = _gas_regression_metrics(sp[idx_test], pred_te_best, c_std_tr, compute_lag=True)
         best_cv_row = next(r for r in curve if r["alpha"] == best_alpha)
         return {
             "mode": mode,
@@ -1346,8 +1401,8 @@ def _run_ml_cv_lab(params: Dict[str, str]) -> Dict[str, Any]:
             "optimism_gap_co": round(m_te["rmse_co"] - best_cv_row["cv_rmse_co"], 2),
             "alpha_curve": curve,
             "fold_details": best_fold_details,
-            "pred_test": pred_te,
-            "weights": W_final,
+            "pred_test": pred_te_best,
+            "weights": W_best,
         }
 
     X_active = feat_map[feature_set]
@@ -1790,6 +1845,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_file(REPORT_DIR / "main.pdf", "application/pdf")
                 return
 
+            if path == "/report/laporan_sps_bab.pdf":
+                self._send_file(REPORT_DIR / "laporan_sps_bab.pdf", "application/pdf")
+                return
+
             if path == "/api/overview":
                 p1 = _load_json_cached("results/part1_metrics.json")
                 p1_6 = _load_json_cached("results/part1_6_uci308_summary.json")
@@ -1861,8 +1920,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         },
                         "part1_uci308": {
                             "fb_est_hz": p1_6.get("fb_est_hz"),
+                            "harmonics_hz": p1_6.get("harmonics_hz"),
                             "alf_corr": p1_6.get("cycle_reconstruction_mean_corr", {}).get("Alf_corr_16sensors"),
                             "ahf_corr": p1_6.get("cycle_reconstruction_mean_corr", {}).get("Ahf_corr_16sensors"),
+                            "butter_err": p1_6.get("max_butter_filtfilt_err_vs_scipy", {}),
                         },
                         "part2_p1": p2f.get("summary", {}),
                         "part3_p2": p3a.get("validation_selected_best", {}),
@@ -1873,8 +1934,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         },
                         "bonus_uci270": bonus.get("b3_overall_batches_3_to_10", {}),
                     },
+                    "part1_reference": {
+                        "psd_99pct_bw": p1.get("psd_99pct_bw", {}),
+                        "fir_decimation": p1.get("fir_decimation", {}),
+                        "savgol_vs_finite_diff": p1.get("savgol_vs_finite_diff", {}),
+                        "step_response_and_lag": p1.get("step_response_and_lag", {}),
+                        "uci308_summary": {
+                            "fb_est_hz": p1_6.get("fb_est_hz"),
+                            "harmonics_hz": p1_6.get("harmonics_hz"),
+                            "max_butter_filtfilt_err_vs_scipy": p1_6.get("max_butter_filtfilt_err_vs_scipy", {}),
+                            "cycle_reconstruction_mean_corr": p1_6.get("cycle_reconstruction_mean_corr", {}),
+                        },
+                    },
                     "figures": figs,
                     "report_exists": (REPORT_DIR / "main.pdf").exists(),
+                    "bab_report_exists": (REPORT_DIR / "laporan_sps_bab.pdf").exists(),
                 })
                 return
 

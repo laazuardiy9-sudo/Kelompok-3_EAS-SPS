@@ -15,8 +15,12 @@ namespace EasPinnStudio
         private readonly int port;
         private readonly bool autoOpenApp;
         private readonly bool autoSyncOnBoot;
+        private readonly object backendLock = new object();
         private Process backendProc = null;
         private bool ownsBackend = false;
+        private int pollInFlight = 0;
+        private int verifyInFlight = 0;
+        private int syncInFlight = 0;
 
         private Label lblStatusBadge;
         private Label lblTelemetry;
@@ -31,8 +35,9 @@ namespace EasPinnStudio
             this.autoSyncOnBoot = doAutoSync;
 
             this.Text = "EAS SPS PINN Command Studio — Desktop App (GitHub Sync)";
-            this.Size = new Size(880, 560);
-            this.MinimumSize = new Size(760, 480);
+            this.AutoScaleMode = AutoScaleMode.Dpi;
+            this.Size = new Size(980, 600);
+            this.MinimumSize = new Size(800, 500);
             this.StartPosition = FormStartPosition.CenterScreen;
             this.BackColor = Color.FromArgb(7, 13, 25);
             this.ForeColor = Color.FromArgb(226, 232, 240);
@@ -87,6 +92,7 @@ namespace EasPinnStudio
                 Font = new Font("Segoe UI", 9f, FontStyle.Regular),
                 ForeColor = Color.FromArgb(148, 163, 184),
                 AutoSize = true,
+                MaximumSize = new Size(680, 0),
                 Location = new Point(18, 41)
             };
 
@@ -98,7 +104,7 @@ namespace EasPinnStudio
                 BackColor = Color.FromArgb(21, 34, 59),
                 TextAlign = ContentAlignment.MiddleCenter,
                 Size = new Size(176, 34),
-                Location = new Point(664, 20),
+                Location = new Point(764, 20),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
 
@@ -133,14 +139,15 @@ namespace EasPinnStudio
             FlowLayoutPanel btnBar = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
-                Height = 52,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = Color.FromArgb(10, 17, 32),
-                Padding = new Padding(14, 9, 14, 7),
-                WrapContents = false
+                Padding = new Padding(14, 8, 14, 6),
+                WrapContents = true
             };
 
             Button btnApp = MakeButton("▶ Buka App Studio", Color.FromArgb(16, 185, 129), Color.FromArgb(5, 20, 13));
-            btnApp.Click += (s, e) => OpenNativeAppWindow();
+            btnApp.Click += (s, e) => ThreadPool.QueueUserWorkItem(_ => EnsureBackendStarted(true));
 
             Button btnSync = MakeButton("🔄 Sync GitHub", Color.FromArgb(56, 189, 248), Color.FromArgb(6, 16, 31));
             btnSync.Click += (s, e) => ThreadPool.QueueUserWorkItem(_ => ManualSyncClick());
@@ -148,20 +155,19 @@ namespace EasPinnStudio
             Button btnVerify = MakeButton("⚡ Uji 38 DSP + EAS", Color.FromArgb(28, 45, 77), Color.White);
             btnVerify.Click += (s, e) => ThreadPool.QueueUserWorkItem(_ => RunVerifySuite());
 
-            Button btnPdf = MakeButton("📄 Laporan PDF", Color.FromArgb(245, 158, 11), Color.FromArgb(15, 23, 42));
-            btnPdf.Click += (s, e) => OpenReportPdf();
+            Button btnPdf = MakeButton("📄 PDF IEEE", Color.FromArgb(245, 158, 11), Color.FromArgb(15, 23, 42));
+            btnPdf.Click += (s, e) => OpenReportPdf(@"report\main.pdf", "Laporan IEEE");
+
+            Button btnBabPdf = MakeButton("📘 PDF BAB", Color.FromArgb(30, 58, 95), Color.White);
+            btnBabPdf.Click += (s, e) => OpenReportPdf(@"report\laporan_sps_bab.pdf", "Laporan BAB/ITS");
 
             Button btnShortcut = MakeButton("📌 Shortcut Desktop", Color.FromArgb(28, 45, 77), Color.White);
             btnShortcut.Click += (s, e) => ThreadPool.QueueUserWorkItem(_ => CreateDesktopShortcut());
 
             Button btnRestart = MakeButton("🔁 Restart Server", Color.FromArgb(28, 45, 77), Color.White);
-            btnRestart.Click += (s, e) => ThreadPool.QueueUserWorkItem(_ =>
-            {
-                StopOwnedBackend();
-                EnsureBackendStarted(false);
-            });
+            btnRestart.Click += (s, e) => ThreadPool.QueueUserWorkItem(_ => RestartBackendSafely());
 
-            btnBar.Controls.AddRange(new Control[] { btnApp, btnSync, btnVerify, btnPdf, btnShortcut, btnRestart });
+            btnBar.Controls.AddRange(new Control[] { btnApp, btnSync, btnVerify, btnPdf, btnBabPdf, btnShortcut, btnRestart });
 
             Panel logWrap = new Panel
             {
@@ -205,7 +211,7 @@ namespace EasPinnStudio
                 ForeColor = fg,
                 Font = new Font("Segoe UI", 8.9f, FontStyle.Bold),
                 Padding = new Padding(8, 2, 8, 2),
-                Margin = new Padding(3, 0, 5, 0),
+                Margin = new Padding(3, 2, 5, 2),
                 Cursor = Cursors.Hand
             };
             b.FlatAppearance.BorderSize = 0;
@@ -236,12 +242,23 @@ namespace EasPinnStudio
 
         private void ManualSyncClick()
         {
-            bool updated = SyncWithGitHub(true);
-            if (updated)
+            if (Interlocked.CompareExchange(ref syncInFlight, 1, 0) != 0)
             {
-                AppendLog("[SYNC] Memuat ulang server backend agar revisi GitHub langsung aktif...");
-                StopOwnedBackend();
-                EnsureBackendStarted(true);
+                AppendLog("[SYNC] Sinkronisasi GitHub sedang berlangsung...");
+                return;
+            }
+            try
+            {
+                bool updated = SyncWithGitHub(true);
+                if (updated)
+                {
+                    AppendLog("[SYNC] Memuat ulang server backend agar revisi GitHub langsung aktif...");
+                    RestartBackendSafely();
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref syncInFlight, 0);
             }
         }
 
@@ -274,14 +291,21 @@ namespace EasPinnStudio
                 };
                 using (Process p = Process.Start(psi))
                 {
+                    StringBuilder outSb = new StringBuilder();
+                    StringBuilder errSb = new StringBuilder();
+                    p.OutputDataReceived += (s, e) => { if (e.Data != null) outSb.AppendLine(e.Data); };
+                    p.ErrorDataReceived += (s, e) => { if (e.Data != null) errSb.AppendLine(e.Data); };
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
                     if (!p.WaitForExit(timeoutMs))
                     {
                         try { p.Kill(); } catch { }
                         stderr = "Timeout menghubungi GitHub.";
                         return false;
                     }
-                    stdout = p.StandardOutput.ReadToEnd().Trim();
-                    stderr = p.StandardError.ReadToEnd().Trim();
+                    p.WaitForExit();
+                    stdout = outSb.ToString().Trim();
+                    stderr = errSb.ToString().Trim();
                     return p.ExitCode == 0;
                 }
             }
@@ -302,57 +326,75 @@ namespace EasPinnStudio
             }
             string oldHead = so;
 
+            string branch = "main";
+            if (RunGit(this.rootDir, "rev-parse --abbrev-ref HEAD", 4000, out branch, out se))
+            {
+                if (string.IsNullOrEmpty(branch) || branch == "HEAD") branch = "main";
+            }
+            else
+            {
+                branch = "main";
+            }
+
             string dirty;
             if (RunGit(this.rootDir, "status --porcelain", 4000, out dirty, out se) && !string.IsNullOrEmpty(dirty))
             {
-                AppendLog("[SYNC] Ada perubahan lokal belum di-commit; melewati git pull otomatis (HEAD = " + oldHead + ").");
+                AppendLog("[SYNC] Ada perubahan lokal belum di-commit; melewati git pull otomatis (" + branch + " @ " + oldHead + ").");
                 return false;
             }
 
-            AppendLog("[SYNC] Memeriksa pembaruan revisi dari origin/main (GitHub)...");
-            if (!RunGit(this.rootDir, "fetch origin main --quiet", 8000, out so, out se))
+            AppendLog("[SYNC] Memeriksa pembaruan revisi dari origin/" + branch + " (GitHub)...");
+            if (!RunGit(this.rootDir, "fetch origin " + branch + " --quiet", 8000, out so, out se))
             {
                 AppendLog("[SYNC] Tidak dapat menjangkau GitHub (offline/timeout); memakai versi lokal " + oldHead + ".");
                 return false;
             }
 
             string behindStr;
-            if (!RunGit(this.rootDir, "rev-list --count HEAD..origin/main", 4000, out behindStr, out se) || behindStr == "0")
+            if (!RunGit(this.rootDir, "rev-list --count HEAD..origin/" + branch, 4000, out behindStr, out se) || behindStr == "0")
             {
-                AppendLog("[SYNC] Sudah sinkron dengan GitHub (HEAD = " + oldHead + ").");
+                AppendLog("[SYNC] Sudah sinkron dengan GitHub (" + branch + " @ " + oldHead + ").");
                 return false;
             }
 
             string changedFiles;
-            RunGit(this.rootDir, "diff --name-only HEAD..origin/main", 4000, out changedFiles, out se);
+            RunGit(this.rootDir, "diff --name-only HEAD..origin/" + branch, 4000, out changedFiles, out se);
             bool exeUpdated = changedFiles.IndexOf("EAS_PINN_Studio.exe", StringComparison.OrdinalIgnoreCase) >= 0;
 
             if (exeUpdated && allowSelfRestart)
             {
+                string selfExe = Application.ExecutablePath;
+                string oldExe = selfExe + ".old";
+                bool moved = false;
                 try
                 {
-                    string selfExe = Application.ExecutablePath;
-                    File.Move(selfExe, selfExe + ".old");
-                    if (RunGit(this.rootDir, "pull --ff-only origin main", 15000, out so, out se))
+                    if (File.Exists(oldExe)) File.Delete(oldExe);
+                    File.Move(selfExe, oldExe);
+                    moved = true;
+                    if (RunGit(this.rootDir, "pull --ff-only origin " + branch, 15000, out so, out se) && File.Exists(selfExe))
                     {
                         AppendLog("[SYNC] Biner App diperbarui dari GitHub; memulai ulang aplikasi...");
                         Process.Start(selfExe);
                         this.BeginInvoke(new Action(() => this.Close()));
                         return true;
                     }
+                    if (!File.Exists(selfExe) && File.Exists(oldExe)) File.Move(oldExe, selfExe);
+                    AppendLog("[SYNC] Pull biner batal; memulihkan versi EXE lokal (" + se + ").");
+                    return false;
                 }
                 catch (Exception ex)
                 {
+                    try { if (moved && !File.Exists(selfExe) && File.Exists(oldExe)) File.Move(oldExe, selfExe); } catch { }
                     AppendLog("[SYNC] Gagal memperbarui EXE yang sedang aktif: " + ex.Message);
                     return false;
                 }
             }
 
-            if (RunGit(this.rootDir, "pull --ff-only origin main", 15000, out so, out se))
+            if (RunGit(this.rootDir, "pull --ff-only origin " + branch, 15000, out so, out se))
             {
                 string newHead;
                 RunGit(this.rootDir, "rev-parse --short HEAD", 4000, out newHead, out se);
-                AppendLog("[SYNC] Berhasil menarik " + behindStr + " commit baru (" + oldHead + " -> " + newHead + ")!");
+                AppendLog("[SYNC] Berhasil menarik " + behindStr + " commit baru pada " + branch + " (" + oldHead + " -> " + newHead + ")!");
                 return true;
             }
             AppendLog("[SYNC] Gagal pull otomatis: " + se);
@@ -418,104 +460,168 @@ namespace EasPinnStudio
             }
         }
 
+        private void RestartBackendSafely()
+        {
+            StopOwnedBackend();
+            Thread.Sleep(250);
+            string h;
+            if (CheckHealthSync(this.port, out h))
+            {
+                AppendLog("[WARN] Port " + this.port + " masih dipakai proses lain di luar aplikasi ini (eksternal). Tutup server lain tsb bila ingin kode terbaru aktif.");
+            }
+            EnsureBackendStarted(false);
+        }
+
         private void EnsureBackendStarted(bool launchWindowWhenReady)
         {
-            string health;
-            if (CheckHealthSync(this.port, out health))
+            lock (backendLock)
             {
-                AppendLog("[OK] Server dashboard sudah aktif di http://127.0.0.1:" + this.port);
-                if (launchWindowWhenReady) OpenNativeAppWindow();
-                return;
-            }
-
-            string py = FindPythonExe(this.rootDir);
-            string srvScript = Path.Combine(this.rootDir, @"dashboard\server.py");
-            if (!File.Exists(srvScript))
-            {
-                AppendLog("[ERR] Tidak menemukan dashboard\\server.py di: " + srvScript);
-                return;
-            }
-
-            AppendLog("[SPAWN] Menjalankan Python Engine: " + py);
-            ProcessStartInfo psi = new ProcessStartInfo
-            {
-                FileName = py,
-                Arguments = "\"" + srvScript + "\" --no-browser --port " + this.port,
-                WorkingDirectory = this.rootDir,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-
-            try
-            {
-                backendProc = new Process { StartInfo = psi, EnableRaisingEvents = true };
-                backendProc.OutputDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) AppendLog("[SRV] " + e.Data); };
-                backendProc.ErrorDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) AppendLog("[LOG] " + e.Data); };
-                backendProc.Start();
-                backendProc.BeginOutputReadLine();
-                backendProc.BeginErrorReadLine();
-                ownsBackend = true;
-                AppendLog("[PID] Backend Python aktif dengan PID=" + backendProc.Id);
-
-                for (int attempt = 0; attempt < 30; attempt++)
+                string health;
+                if (CheckHealthSync(this.port, out health))
                 {
-                    Thread.Sleep(250);
-                    if (CheckHealthSync(this.port, out health))
-                    {
-                        AppendLog("[READY] Command Studio siap di http://127.0.0.1:" + this.port);
-                        if (launchWindowWhenReady) OpenNativeAppWindow();
-                        return;
-                    }
+                    AppendLog("[OK] Server dashboard aktif di http://127.0.0.1:" + this.port);
+                    if (launchWindowWhenReady) OpenNativeAppWindow();
+                    return;
                 }
-                AppendLog("[WARN] Server membutuhkan waktu lebih lama; masih memantau...");
-            }
-            catch (Exception ex)
-            {
-                AppendLog("[ERR] Gagal menjalankan backend: " + ex.Message);
+
+                string py = FindPythonExe(this.rootDir);
+                string srvScript = Path.Combine(this.rootDir, @"dashboard\server.py");
+                if (!File.Exists(srvScript))
+                {
+                    AppendLog("[ERR] Tidak menemukan dashboard\\server.py di: " + srvScript);
+                    return;
+                }
+
+                AppendLog("[SPAWN] Menjalankan Python Engine: " + py);
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = py,
+                    Arguments = "\"" + srvScript + "\" --no-browser --port " + this.port,
+                    WorkingDirectory = this.rootDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+
+                try
+                {
+                    backendProc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+                    backendProc.OutputDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) AppendLog("[SRV] " + e.Data); };
+                    backendProc.ErrorDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) AppendLog("[LOG] " + e.Data); };
+                    backendProc.Start();
+                    backendProc.BeginOutputReadLine();
+                    backendProc.BeginErrorReadLine();
+                    ownsBackend = true;
+                    AppendLog("[PID] Backend Python aktif dengan PID=" + backendProc.Id);
+
+                    for (int attempt = 0; attempt < 40; attempt++)
+                    {
+                        Thread.Sleep(250);
+                        if (backendProc.HasExited)
+                        {
+                            AppendLog("[ERR] Proses backend berhenti tiba-tiba dengan kode " + backendProc.ExitCode);
+                            ownsBackend = false;
+                            return;
+                        }
+                        if (CheckHealthSync(this.port, out health))
+                        {
+                            AppendLog("[READY] Command Studio siap di http://127.0.0.1:" + this.port);
+                            if (launchWindowWhenReady) OpenNativeAppWindow();
+                            return;
+                        }
+                    }
+                    AppendLog("[WARN] Server membutuhkan waktu lebih lama; masih memantau...");
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("[ERR] Gagal menjalankan backend: " + ex.Message);
+                }
             }
         }
 
         private void StopOwnedBackend()
         {
-            try
+            lock (backendLock)
             {
-                if (ownsBackend && backendProc != null && !backendProc.HasExited)
+                try
                 {
-                    backendProc.Kill();
+                    if (ownsBackend && backendProc != null && !backendProc.HasExited)
+                    {
+                        backendProc.Kill();
+                        backendProc.WaitForExit(2000);
+                        AppendLog("[STOP] Backend Python dihentikan bersih.");
+                    }
+                }
+                catch { }
+                finally
+                {
+                    try { if (backendProc != null) backendProc.Dispose(); } catch { }
+                    backendProc = null;
                     ownsBackend = false;
-                    AppendLog("[STOP] Backend Python dihentikan bersih.");
                 }
             }
-            catch { }
+        }
+
+        private static string ExtractJsonField(string json, string key)
+        {
+            string needle = "\"" + key + "\":";
+            int idx = json.IndexOf(needle, StringComparison.Ordinal);
+            if (idx < 0) return "";
+            int start = idx + needle.Length;
+            while (start < json.Length && json[start] == ' ') start++;
+            if (start >= json.Length) return "";
+            if (json[start] == '"')
+            {
+                int end = json.IndexOf('"', start + 1);
+                return end > start ? json.Substring(start + 1, end - start - 1) : "";
+            }
+            int cEnd = json.IndexOfAny(new[] { ',', '}' }, start);
+            return cEnd > start ? json.Substring(start, cEnd - start).Trim() : "";
         }
 
         private void PollServerHealth()
         {
+            if (Interlocked.CompareExchange(ref pollInFlight, 1, 0) != 0) return;
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                string json;
-                bool ok = CheckHealthSync(this.port, out json);
-                if (this.IsDisposed) return;
                 try
                 {
-                    this.BeginInvoke(new Action(() =>
+                    string json;
+                    bool ok = CheckHealthSync(this.port, out json);
+                    if (this.IsDisposed) return;
+                    try
                     {
-                        if (ok)
+                        this.BeginInvoke(new Action(() =>
                         {
-                            lblStatusBadge.Text = "ONLINE : " + this.port;
-                            lblStatusBadge.ForeColor = Color.FromArgb(52, 211, 153);
-                            lblTelemetry.Text = "LIVE http://127.0.0.1:" + this.port + "  |  " + json.Replace("{", "").Replace("}", "").Replace("\"", "");
-                        }
-                        else
-                        {
-                            lblStatusBadge.Text = "OFFLINE";
-                            lblStatusBadge.ForeColor = Color.FromArgb(244, 63, 94);
-                        }
-                    }));
+                            if (ok)
+                            {
+                                string br = ExtractJsonField(json, "branch");
+                                string cm = ExtractJsonField(json, "commit");
+                                string up = ExtractJsonField(json, "uptime_s");
+                                string info = (!string.IsNullOrEmpty(br) && !string.IsNullOrEmpty(cm))
+                                    ? ("Git " + br + "@" + cm + " · uptime " + up + "s")
+                                    : json.Replace("{", "").Replace("}", "").Replace("\"", "");
+                                lblStatusBadge.Text = "ONLINE : " + this.port;
+                                lblStatusBadge.ForeColor = Color.FromArgb(52, 211, 153);
+                                lblTelemetry.ForeColor = Color.FromArgb(56, 189, 248);
+                                lblTelemetry.Text = "LIVE http://127.0.0.1:" + this.port + "  |  " + info;
+                            }
+                            else
+                            {
+                                lblStatusBadge.Text = "OFFLINE";
+                                lblStatusBadge.ForeColor = Color.FromArgb(244, 63, 94);
+                                lblTelemetry.ForeColor = Color.FromArgb(248, 113, 113);
+                                lblTelemetry.Text = "Endpoint: http://127.0.0.1:" + this.port + "  |  OFFLINE — Klik Restart Server untuk menyalakan backend.";
+                            }
+                        }));
+                    }
+                    catch { }
                 }
-                catch { }
+                finally
+                {
+                    Interlocked.Exchange(ref pollInFlight, 0);
+                }
             });
         }
 
@@ -549,22 +655,27 @@ namespace EasPinnStudio
             Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
         }
 
-        private void OpenReportPdf()
+        private void OpenReportPdf(string relPath, string titleLabel)
         {
-            string pdf = Path.Combine(this.rootDir, @"report\main.pdf");
+            string pdf = Path.Combine(this.rootDir, relPath);
             if (File.Exists(pdf))
             {
-                AppendLog("[PDF] Membuka laporan IEEE: " + pdf);
+                AppendLog("[PDF] Membuka " + titleLabel + ": " + pdf);
                 Process.Start(new ProcessStartInfo { FileName = pdf, UseShellExecute = true });
             }
             else
             {
-                AppendLog("[WARN] report\\main.pdf tidak ditemukan di " + pdf);
+                AppendLog("[WARN] " + relPath + " tidak ditemukan di " + pdf);
             }
         }
 
         private void RunVerifySuite()
         {
+            if (Interlocked.CompareExchange(ref verifyInFlight, 1, 0) != 0)
+            {
+                AppendLog("[TEST] Verifikasi EAS masih berjalan; mohon tunggu...");
+                return;
+            }
             string py = FindPythonExe(this.rootDir);
             string verifyScript = Path.Combine(this.rootDir, @"scripts\verify_all.py");
             AppendLog("[TEST] Menjalankan verifikasi penuh EAS (38 uji DSP + 9 JSON + 14 figur + PDF)...");
@@ -582,17 +693,22 @@ namespace EasPinnStudio
                 };
                 using (Process p = Process.Start(psi))
                 {
-                    string stdout = p.StandardOutput.ReadToEnd();
-                    string stderr = p.StandardError.ReadToEnd();
+                    p.OutputDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) AppendLog("  " + e.Data); };
+                    p.ErrorDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) AppendLog("[STDERR] " + e.Data); };
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
                     p.WaitForExit();
-                    foreach (string ln in stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-                        AppendLog("  " + ln);
-                    if (!string.IsNullOrEmpty(stderr)) AppendLog("[STDERR] " + stderr);
+                    if (p.ExitCode == 0) AppendLog("[PASS] Verifikasi penuh EAS berhasil (exit=0).");
+                    else AppendLog("[FAIL] Verifikasi EAS keluar dengan kode " + p.ExitCode);
                 }
             }
             catch (Exception ex)
             {
                 AppendLog("[ERR] Gagal menjalankan verify_all.py: " + ex.Message);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref verifyInFlight, 0);
             }
         }
 
@@ -639,13 +755,11 @@ namespace EasPinnStudio
         static int Main(string[] args)
         {
             string exeDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
-            if (!File.Exists(Path.Combine(exeDir, @"dashboard\server.py")))
+            for (int depth = 0; depth < 2 && !File.Exists(Path.Combine(exeDir, @"dashboard\server.py")); depth++)
             {
                 DirectoryInfo parent = Directory.GetParent(exeDir);
-                if (parent != null && File.Exists(Path.Combine(parent.FullName, @"dashboard\server.py")))
-                {
-                    exeDir = parent.FullName;
-                }
+                if (parent == null) break;
+                exeDir = parent.FullName;
             }
 
             int port = 8050;

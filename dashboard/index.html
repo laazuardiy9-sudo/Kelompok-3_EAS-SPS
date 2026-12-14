@@ -65,15 +65,16 @@
     }
 
     * { box-sizing: border-box; }
-    html, body { height: 100%; }
+    html { min-height: 100%; }
     body {
       margin: 0;
+      min-height: 100vh;
       font-family: var(--sans);
       font-size: 13px;
       background: var(--bg);
       color: var(--text);
       line-height: 1.45;
-      padding-bottom: 30px;
+      padding-bottom: 34px;
     }
 
     /* TOPBAR */
@@ -219,8 +220,9 @@
     .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
     .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
     .grid-6 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
-    @media (max-width: 1280px) { .grid-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-    @media (max-width: 1020px) {
+    @media (max-width: 1220px) { aside.sidebar { width: 288px; } }
+    @media (max-width: 1020px) { .grid-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 900px) {
       aside.sidebar { position: static; width: 100%; max-height: none; }
       .shell { flex-direction: column; }
       .grid-2, .grid-3, .grid-4, .grid-6 { grid-template-columns: 1fr; }
@@ -276,7 +278,7 @@
     }
     .banner.ok { border-left-color: var(--emerald); background: var(--emerald-soft); }
     .banner.warn { border-left-color: var(--amber); background: var(--amber-soft); }
-    .banner.danger { border-left-color: var(--rose); background: var(--rose-soft); }
+    .banner.danger, .banner.err { border-left-color: var(--rose); background: var(--rose-soft); }
     .banner.info { border-left-color: var(--accent); background: var(--accent-soft); }
 
     .badge {
@@ -393,9 +395,11 @@
     .statusbar {
       position: fixed; left: 0; right: 0; bottom: 0; height: 26px; z-index: 45;
       background: #060b16; border-top: 1px solid var(--border); color: #94a3b8;
-      display: flex; align-items: center; justify-content: space-between; padding: 0 14px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 14px;
       font-family: var(--mono); font-size: 10.8px; white-space: nowrap; overflow: hidden;
     }
+    #sbLeft { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    #sbRight { flex-shrink: 0; }
     html[data-theme="light"] .statusbar { background: #0f172a; color: #cbd5e1; }
   </style>
 </head>
@@ -431,7 +435,8 @@
     <button class="tbtn" id="btnTheme" title="Ganti Tema Gelap / Terang">☀ Tema</button>
     <button class="tbtn sky" id="btnTopCsv" title="Unduh CSV Sinyal Aktif">CSV</button>
     <button class="tbtn emerald" id="btnTopGp" title="Unduh Script Gnuplot (.gp)">.gp</button>
-    <a class="tbtn amber" href="/report/main.pdf" target="_blank" title="Buka Laporan IEEE (PDF)">PDF</a>
+    <a class="tbtn amber" href="/report/main.pdf" target="_blank" title="Buka Laporan IEEE 2-Kolom (PDF)">IEEE PDF</a>
+    <a class="tbtn" href="/report/laporan_sps_bab.pdf" target="_blank" title="Buka Laporan Format BAB/ITS Lengkap (PDF)">BAB PDF</a>
   </div>
 </header>
 
@@ -559,9 +564,13 @@
               </select>
             </div>
             <div class="ctrl-group">
-              <label>Cutoff f_c (Hz)</label>
+              <label>Cutoff f_c / f_low (Hz)</label>
               <input type="number" id="dspCutoff" value="0.05" step="0.005" min="0.001" />
             </div>
+          </div>
+          <div class="ctrl-group" id="grpFcHigh" style="display:none;">
+            <label>Cutoff Atas f_high (Hz) — Khusus Bandpass</label>
+            <input type="number" id="dspCutoffHigh" value="0.25" step="0.01" min="0.002" />
           </div>
           <div class="grid-2">
             <div class="ctrl-group">
@@ -751,6 +760,18 @@
           <h3>Trade-Off Panjang Jendela Moving Average M (Smoothness vs RMS Drift vs Phase Delay)</h3>
           <div class="scroll-tbl" id="maTradeoffWrap"></div>
         </div>
+
+        <div class="card" id="part1RefCard">
+          <h2>
+            <span>Referensi Terukur Bagian 1.1–1.6 (Spektrum Welch, Desimasi FIR Anti-Aliasing, Respons Tangga &amp; UCI 308)</span>
+            <div class="pill-tabs" id="subTabsPart1Ref">
+              <button class="pill-tab active" data-p1ref="psd">1.2–1.3 PSD &amp; FIR</button>
+              <button class="pill-tab" data-p1ref="step">1.5 Step Response (15 ch vs τ_c=12s)</button>
+              <button class="pill-tab" data-p1ref="u308">1.6 UCI 308 (fb &amp; 13 Siklus)</button>
+            </div>
+          </h2>
+          <div id="part1RefWrap">Memuat tabel referensi Bagian 1...</div>
+        </div>
       </section>
 
       <!-- TAB 3: ARRAY 16-SENSOR, RADAR & PCA -->
@@ -837,6 +858,8 @@
               <option value="rmse_eth">Metrik: RMSE C2H4 (ppm)</option>
               <option value="r2_co">Metrik: R² CO</option>
               <option value="r2_eth">Metrik: R² C2H4</option>
+              <option value="lag_co">Metrik: Lag Efektif CO (s)</option>
+              <option value="lag_eth">Metrik: Lag Efektif C2H4 (s)</option>
             </select>
           </h2>
           <p class="sub">Evaluasi ketat pada blok uji <code>[24000, akhir] s</code> (80/20 split anti-leakage pada data latih). Dibandingkan dengan baseline <code>physics_only</code> dan jaringan data murni (<code>λ=0</code>).</p>
@@ -954,7 +977,7 @@
         </div>
 
         <div class="card">
-          <h2>Bagian 4 (P3) — PINN Waktu-Kontinu (<code>torch.autograd</code>) pada UCI 308 Flow Modulation</h2>
+          <h2><span>Bagian 4 (P3) — PINN Waktu-Kontinu (<code>torch.autograd</code>) pada UCI 308 Flow Modulation</span></h2>
           <p class="sub">Dekomposisi masukan laten bersama <code>u(t) ≥ 0</code>, kendala <code>max(u)=1</code> &amp; <code>τ_i ≥ τ_min</code>, verifikasi domain frekuensi di <code>f_b ≈ 0,0768 Hz</code>, serta stabilitas τ_i antar 3 kelas gas berbeda.</p>
           <div class="grid-4" style="margin-bottom:12px;" id="p4Kpis"></div>
           <div class="grid-2">
@@ -968,13 +991,14 @@
             </div>
           </div>
           <div class="scroll-tbl" style="margin-top:12px;" id="p4TableWrap"></div>
+          <div id="p4TauMinWrap" style="margin-top:12px;"></div>
         </div>
       </section>
 
       <!-- TAB 6: DRIFT, GALLERY & LIVE UNIT TESTS -->
       <section id="tab6" class="tab-pane">
         <div class="card">
-          <h2>Bagian Bonus — Kompensasi Drift 36 Bulan UCI 270 (Batch 1–10, Strict No-Leakage)</h2>
+          <h2><span>Bagian Bonus — Kompensasi Drift 36 Bulan UCI 270 (Batch 1–10, Strict No-Leakage)</span></h2>
           <p class="sub">Evaluasi <em>Relative RMSE</em> pada Batch 3–10 tanpa label: membandingkan Data-Ridge, Data-MLP, dan Physics Decoder <code>ln(ΔR_s) = α_s + δ_s(b) + β_s ln(ĉ)</code>.</p>
           <div class="grid-4" style="margin-bottom:12px;" id="bonusKpis"></div>
           <div class="grid-2">
@@ -984,6 +1008,7 @@
             </div>
             <div class="scroll-tbl" id="bonusTableWrap"></div>
           </div>
+          <div id="bonusAmbigWrap" style="margin-top:12px;"></div>
         </div>
 
         <div class="card">
@@ -1018,7 +1043,7 @@
         </div>
 
         <div class="card">
-          <h2>Galeri 14 Figur Resmi Laporan IEEE (<span class="mono">results/figures/*.png</span>)</h2>
+          <h2><span>Galeri 14 Figur Resmi Laporan IEEE (<span class="mono">results/figures/*.png</span>)</span></h2>
           <p class="sub">Klik kartu gambar untuk membuka pratinjau ukuran penuh saat presentasi EAS.</p>
           <div class="fig-grid" id="figGallery"></div>
         </div>
@@ -1049,7 +1074,7 @@
 
 <footer class="statusbar">
   <span id="sbLeft">Dataset: uci322_1hz (ch1) · Fs = 1 Hz · Filter A: savgol · Filter B: off</span>
-  <span>Acuan: EAS_SPS_Ganjil_2026-2027_PINN.pdf · Live Python NumPy/SciPy + PyTorch Autograd</span>
+  <span id="sbRight">Acuan: EAS_SPS_Ganjil_2026-2027_PINN.pdf · Live Python NumPy/SciPy + PyTorch Autograd</span>
 </footer>
 
 <script>
@@ -1516,19 +1541,21 @@ async function initOverview() {
   const res = await fetch("/api/overview");
   const d = await res.json();
   window._overview = d;
+  renderPart1RefPanel();
 
   const s308 = document.getElementById("dspSampleIdx");
   s308.innerHTML = d.uci308_samples.map(m => `<option value="${m.idx}">#${m.idx} · ${m.lab} (exp ${m.exp})</option>`).join("");
   s308.value = "2";
 
   const k = d.kpis;
+  const p2r2 = k.part2_p1?.r2_test_mean_non_drifted_12ch ?? 0.88275;
   document.getElementById("topOverviewKpis").innerHTML = `
     <div class="kpi"><div class="k-lbl">UCI 308 Flow Mod</div><div class="k-val">58 × 16</div><div class="k-note">25 Hz · fb ≈ ${k.part1_uci308.fb_est_hz ? k.part1_uci308.fb_est_hz.toFixed(4) : '0.0769'} Hz</div></div>
     <div class="kpi k-cyan"><div class="k-lbl">UCI 322 Dynamic</div><div class="k-val">8,38M</div><div class="k-note">100 Hz Raw · ch2 Faulty Dieksklusi</div></div>
     <div class="kpi k-amber"><div class="k-lbl">UCI 270 Drift</div><div class="k-val">13.910</div><div class="k-note">128 Fitur · 10 Batch (36 Bulan)</div></div>
-    <div class="kpi k-emerald"><div class="k-lbl">P1 ODE Test R²</div><div class="k-val">0.8828</div><div class="k-note">12 Sensor Non-Drift (Free-Run)</div></div>
+    <div class="kpi k-emerald"><div class="k-lbl">P1 ODE Test R²</div><div class="k-val">${Number(p2r2).toFixed(4)}</div><div class="k-note">12 Sensor Non-Drift (Free-Run)</div></div>
     <div class="kpi k-violet"><div class="k-lbl">P3 PINN Stabilitas</div><div class="k-val">CV=${k.part4_p3.median_cv_tau}</div><div class="k-note">Median CV τ_i antar 3 kelas gas</div></div>
-    <div class="kpi k-rose"><div class="k-lbl">Bonus Drift Decoder</div><div class="k-val">${k.bonus_uci270.rel_rmse_physics_decoder ? k.bonus_uci270.rel_rmse_physics_decoder.toFixed(3) : '0.264'}</div><div class="k-note">Tekan Rel-RMSE ~86% vs MLP/Ridge</div></div>
+    <div class="kpi k-rose"><div class="k-lbl">Bonus Drift Decoder</div><div class="k-val">${k.bonus_uci270.rel_rmse_physics_decoder ? k.bonus_uci270.rel_rmse_physics_decoder.toFixed(3) : '0.783'}</div><div class="k-note">Tekan Rel-RMSE ~86% vs MLP/Ridge</div></div>
   `;
 
   const cards = [
@@ -1695,20 +1722,24 @@ function onDatasetChanged(autoResetBand = true) {
     if (ds === "uci308") {
       document.getElementById("dspTStart").value = "0"; document.getElementById("dspTEnd").value = "300";
       document.getElementById("dspBandLow").value = "0.02"; document.getElementById("dspBandHigh").value = "0.35";
-      document.getElementById("dspCutoff").value = "0.07";
+      document.getElementById("dspCutoff").value = "0.07"; document.getElementById("dspCutoffHigh").value = "0.35";
     } else if (ds === "uci322_100hz") {
       document.getElementById("dspTStart").value = "1200"; document.getElementById("dspTEnd").value = "1320";
       document.getElementById("dspBandLow").value = "1.0"; document.getElementById("dspBandHigh").value = "42.0";
-      document.getElementById("dspCutoff").value = "0.4";
+      document.getElementById("dspCutoff").value = "0.4"; document.getElementById("dspCutoffHigh").value = "4.0";
     } else {
       document.getElementById("dspTStart").value = "14000"; document.getElementById("dspTEnd").value = "15600";
       document.getElementById("dspBandLow").value = "0.005"; document.getElementById("dspBandHigh").value = "0.18";
-      document.getElementById("dspCutoff").value = "0.05";
+      document.getElementById("dspCutoff").value = "0.05"; document.getElementById("dspCutoffHigh").value = "0.25";
     }
   }
+  document.getElementById("grpFcHigh").style.display = document.getElementById("dspKind").value === "bandpass" ? "block" : "none";
   _zoomWindow = null;
 }
 document.getElementById("dspDataset").addEventListener("change", () => onDatasetChanged(true));
+document.getElementById("dspKind").addEventListener("change", e => {
+  document.getElementById("grpFcHigh").style.display = e.target.value === "bandpass" ? "block" : "none";
+});
 
 function jumpTimeSeg(seg) {
   const ds = document.getElementById("dspDataset").value;
@@ -1742,10 +1773,11 @@ function buildDspQuery() {
     detrend: document.getElementById("dspDetrend").value,
     engine: document.getElementById("dspEngine").value,
     window_size: document.getElementById("dspWin").value,
-    polyorder: "2",
+    polyorder: document.getElementById("dspOrder").value,
     butter_order: document.getElementById("dspOrder").value,
     filter_kind: document.getElementById("dspKind").value,
     cutoff_hz: document.getElementById("dspCutoff").value,
+    cutoff_high_hz: document.getElementById("dspCutoffHigh").value,
     deriv: document.getElementById("dspDeriv").value,
     zero_phase: align === "causal" ? "0" : "1",
     compare_both: align === "both" ? "1" : "0",
@@ -1790,12 +1822,15 @@ async function runDspLab() {
   banner.innerHTML = `<strong>Audit Kualitas &amp; Waktu:</strong> ${d.meta.audit_msg || ""}`;
 
   const m = d.metrics;
+  const spLagNote = m.sp_lag_level_s !== null && m.sp_lag_level_s !== undefined
+    ? `SP Lag Lv=${m.sp_lag_level_s}s, dy=${m.sp_lag_deriv_s}s (τc=12s)`
+    : `Filter delay: ${m.delay_est_s} s (r_pk=${m.xcorr_peak})`;
   document.getElementById("dspKpis").innerHTML = `
     <div class="kpi"><div class="k-lbl">Sampel × Kanal</div><div class="k-val">${d.meta.n_samples}</div><div class="k-note">${d.meta.channel} vs ${d.meta.channel_b} (r=${m.corr_ab})</div></div>
     <div class="kpi k-cyan"><div class="k-lbl">Mean / Std</div><div class="k-val">${m.mean}</div><div class="k-note">Std: ${m.std}</div></div>
     <div class="kpi k-amber"><div class="k-lbl">Min / Max</div><div class="k-val">${m.min}</div><div class="k-note">Max: ${m.max}</div></div>
     <div class="kpi k-emerald"><div class="k-lbl">Roughness A</div><div class="k-val">${m.roughness_ratio}</div><div class="k-note">RMS diff: ${m.rms_change}</div></div>
-    <div class="kpi k-violet"><div class="k-lbl">Lag xcorr / Kausal</div><div class="k-val">${m.xcorr_lag_s} s</div><div class="k-note">Filter delay: ${m.delay_est_s} s (r_pk=${m.xcorr_peak})</div></div>
+    <div class="kpi k-violet"><div class="k-lbl">Lag xcorr / Setpoint</div><div class="k-val">${m.xcorr_lag_s} s</div><div class="k-note">${spLagNote}</div></div>
     <div class="kpi k-rose"><div class="k-lbl">ΔP_B &amp; Galat SciPy</div><div class="k-val">${m.delta_pb_db} dB</div><div class="k-note">SciPy: ${m.scipy_max_abs_err !== null ? m.scipy_max_abs_err.toExponential(2) : "Hampel"}</div></div>
   `;
 
@@ -1807,7 +1842,7 @@ async function runDspLab() {
     duelEl.style.display = "none";
   }
 
-  document.getElementById("badgeDerivRatio").textContent = `SG/FD Rough: ${m.deriv_sg_vs_fd_rough_ratio}`;
+  document.getElementById("badgeDerivRatio").textContent = `SG(W=${m.deriv_sg_win})/FD Rough: ${m.deriv_sg_vs_fd_rough_ratio}`;
   document.getElementById("badgeBw99").textContent = `BW99%: ${m.bw99_raw_hz} → ${m.bw99_filt_hz} Hz`;
 
   document.getElementById("maTradeoffWrap").innerHTML = `
@@ -1816,8 +1851,67 @@ async function runDspLab() {
       <tbody>${d.ma_tradeoff.map(r => `<tr><td class="mono">M=${r.M}</td><td class="mono">${r.roughness_ratio}</td><td class="mono">${r.rms_diff}</td><td class="mono">${r.delay_samples}</td><td class="mono">${r.delay_s} s</td></tr>`).join("")}</tbody>
     </table>`;
 
+  renderPart1RefPanel();
   renderDspCharts(d);
 }
+
+let _part1RefTab = "psd";
+function renderPart1RefPanel() {
+  const ref = window._overview?.part1_reference;
+  const wrap = document.getElementById("part1RefWrap");
+  if (!ref || !wrap) return;
+  if (_part1RefTab === "step") {
+    const sr = ref.step_response_and_lag || {};
+    const rows = sr.per_sensor || [];
+    wrap.innerHTML = `
+      <div class="banner info" style="margin-bottom:8px;">
+        <strong>Bagian 1.5 (Respons Tangga ${sr.n_isolated_transitions_ge75s || 289} Transisi Terisolasi ≥75s vs τ_c = V/Q = ${sr.tau_c_theoretical_s || 12} s):</strong> ${sr.lag_comparison_vs_tau_c || ""}
+      </div>
+      <div class="scroll-tbl"><table>
+        <thead><tr><th>Kanal</th><th>Gas Dom.</th><th>Naik/Turun</th><th>Median τ+ (s)</th><th>Median τ- (s)</th><th>Onset t_d (s)</th><th>R² Med.</th><th>Lag Level (s)</th><th>Lag dy/dt (s)</th></tr></thead>
+        <tbody>${rows.map(r => `<tr>
+          <td class="mono"><strong>${r.channel}</strong></td><td>${r.dominant_gas}</td>
+          <td class="mono">${r.n_rising}/${r.n_falling}</td>
+          <td class="mono">${r.tau_up_median_s}</td><td class="mono">${r.tau_down_median_s}</td>
+          <td class="mono">${r.delay_step_fit_median_s}</td><td class="mono">${r.step_fit_r2_median}</td>
+          <td class="mono">${r.xcorr_lag_level_s} (r=${r.xcorr_peak_level_r.toFixed(3)})</td>
+          <td class="mono">${r.xcorr_lag_deriv_s}</td>
+        </tr>`).join("")}</tbody>
+      </table></div>`;
+  } else if (_part1RefTab === "u308") {
+    const u = ref.uci308_summary || {};
+    const cc = u.cycle_reconstruction_mean_corr || {};
+    const er = u.max_butter_filtfilt_err_vs_scipy || {};
+    wrap.innerHTML = `
+      <div class="grid-4">
+        <div class="kpi"><div class="k-lbl">Frekuensi Napas f_b</div><div class="k-val">${u.fb_est_hz ? u.fb_est_hz.toFixed(5) : "0.07692"} Hz</div><div class="k-note">Harmonik: ${(u.harmonics_hz || []).join(", ")} Hz</div></div>
+        <div class="kpi k-emerald"><div class="k-lbl">Rekonstruksi A_lf (13 Siklus)</div><div class="k-val">r = ${cc.Alf_corr_16sensors || "0.99708"}</div><div class="k-note">Rerata korelasi 16 sensor vs features.csv</div></div>
+        <div class="kpi k-amber"><div class="k-lbl">Rekonstruksi A_hf (13 Siklus)</div><div class="k-val">r = ${cc.Ahf_corr_16sensors || "0.92883"}</div><div class="k-note">Butterworth orde-3 HP 0,07 Hz zero-phase</div></div>
+        <div class="kpi k-violet"><div class="k-lbl">Galat Butterworth vs SciPy</div><div class="k-val">${er.highpass_0_07Hz ? er.highpass_0_07Hz.toExponential(2) : "8.22e-12"}</div><div class="k-note">LP 0,01 Hz: ${er.lowpass_0_01Hz ? er.lowpass_0_01Hz.toExponential(2) : "3.57e-08"}</div></div>
+      </div>`;
+  } else {
+    const psd = ref.psd_99pct_bw || {};
+    const fir = ref.fir_decimation || {};
+    const att = fir.stopband_attenuation_db || {};
+    const ver = fir.verification_vs_scipy || {};
+    const keys = Object.keys(psd);
+    wrap.innerHTML = `
+      <div class="banner info" style="margin-bottom:8px;">
+        <strong>Bagian 1.3 Desimasi FIR 2-Tahap (100→10→1 Hz, Hamming 61-tap):</strong> Redaman @ Nyquist baru (5 Hz / 0,5 Hz) = <code>${att.stage1_ge_5hz_zero_phase_filtfilt_db || 27.73} dB</code> (filtfilt), redaman garis 40 Hz = <code>${att.stage1_at_40hz_zero_phase_filtfilt_db || 123.29} dB</code>, galat maks vs SciPy (firwin+filtfilt) = <code>${ver.decimate_2stage_vs_scipy_firwin_filtfilt_max_err ? ver.decimate_2stage_vs_scipy_firwin_filtfilt_max_err.toExponential(2) : "3.64e-12"}</code>.
+      </div>
+      <div class="scroll-tbl"><table>
+        <thead><tr><th>Kanal (100 Hz)</th><th>BW 95% (Hz)</th><th>BW 99% (Hz)</th><th>Puncak Interferensi (Hz)</th><th>PSD Interferensi</th><th>Alias jika Direct 1 Hz (Hz)</th></tr></thead>
+        <tbody>${keys.map(ch => { const x = psd[ch]; return `<tr>
+          <td class="mono"><strong>${ch}</strong></td><td class="mono">${x.bw_95pct_hz}</td><td class="mono"><strong>${x.bw_99pct_hz}</strong></td>
+          <td class="mono">${x.interference_peak_hz}</td><td class="mono">${x.interference_psd.toFixed(2)}</td>
+          <td class="mono" style="color:var(--rose);">${x.aliased_freq_if_direct_1hz_hz}</td>
+        </tr>`; }).join("")}</tbody>
+      </table></div>`;
+  }
+}
+document.querySelectorAll("#subTabsPart1Ref .pill-tab").forEach(btn => btn.addEventListener("click", () => {
+  _part1RefTab = btn.dataset.p1ref; syncSubTabButtons("#subTabsPart1Ref", _part1RefTab); renderPart1RefPanel();
+}));
 
 function renderDspCharts(d, sliceEnd = null) {
   const ts = d.time_series;
@@ -2032,14 +2126,17 @@ async function runP1Sim() {
 }
 
 function renderP1Charts(d) {
-  const p = d.params_used, pm = d.part2_metrics;
+  const p = d.params_used, pm = d.part2_metrics, fs = d.frozen_summary || {}, sr = d.part1_step_ref;
+  const meanAll = fs.r2_test_mean !== undefined ? Number(fs.r2_test_mean) : (pm.r2_test.reduce((a, b) => a + b, 0) / pm.r2_test.length);
+  const mean12 = fs.r2_test_mean_non_drifted_12ch !== undefined ? Number(fs.r2_test_mean_non_drifted_12ch) : meanAll;
+  const p1TauTxt = sr ? ` · Ref Bag. 1.5: τ+=${sr.tau_up_median_s}s, τ-=${sr.tau_down_median_s}s, t_d=${sr.delay_step_fit_median_s}s` : "";
   document.getElementById("p1Kpis").innerHTML = `
     <div class="kpi"><div class="k-lbl">R² Slice (${d.channel})</div><div class="k-val">${d.slice_metrics.r2}</div><div class="k-note">RMSE: ${d.slice_metrics.rmse_lnG} ln(G)</div></div>
     <div class="kpi k-amber"><div class="k-lbl">τ_up / τ_down</div><div class="k-val">${p.tau_up}s / ${p.tau_down}s</div><div class="k-note">g0=${p.g0}, β=${p.beta}</div></div>
-    <div class="kpi k-emerald"><div class="k-lbl">Mean R² (12 Non-Drift)</div><div class="k-val">0.8828</div><div class="k-note">Semua 15 ch valid: 0.7091</div></div>
+    <div class="kpi k-emerald"><div class="k-lbl">Mean R² (12 Non-Drift)</div><div class="k-val">${mean12.toFixed(4)}</div><div class="k-note">Semua 15 ch valid: ${meanAll.toFixed(4)}</div></div>
     <div class="kpi k-violet"><div class="k-lbl">Chamber &amp; Delay</div><div class="k-val">${p.use_chamber ? `τ_c=${p.tau_c}s` : "OFF"}</div><div class="k-note">t_d = ${p.td} s</div></div>
   `;
-  document.getElementById("p1ParamBanner").innerHTML = `<strong>Parameter Teridentifikasi (${d.channel}):</strong> k_X = <code>${p.k_X}</code>, k_E = <code>${p.k_E}</code>, β = <code>${p.beta}</code>, g0 = <code>${p.g0}</code>`;
+  document.getElementById("p1ParamBanner").innerHTML = `<strong>Parameter Teridentifikasi (${d.channel}):</strong> k_X = <code>${p.k_X}</code>, k_E = <code>${p.k_E}</code>, β = <code>${p.beta}</code>, g0 = <code>${p.g0}</code>${p1TauTxt}`;
 
   drawLines(document.getElementById("cvP1Sim"), [
     { label: "Terukur ln(G_i)", x: d.series.t, y: d.series.y_true, color: cssVar("--text"), width: 1.9 },
@@ -2062,7 +2159,7 @@ function renderP1Charts(d) {
     <table>
       <thead><tr><th>Varian Ablasi</th><th>R² Uji (15 ch)</th><th>R² Uji (12 Non-Drift)</th></tr></thead>
       <tbody>
-        <tr><td>Full Model (Asimetris + Chamber, W=300)</td><td class="mono">0.70910</td><td class="mono">0.88275</td></tr>
+        <tr><td>Full Model (Asimetris + Chamber, W=300)</td><td class="mono">${meanAll.toFixed(5)}</td><td class="mono">${mean12.toFixed(5)}</td></tr>
         <tr><td>τ Simetris (τ+ = τ-)</td><td class="mono">${ab.symmetric.r2_test_mean}</td><td class="mono">${ab.symmetric.r2_test_mean_non_drifted_12ch}</td></tr>
         <tr><td>Tanpa Chamber (no_chamber)</td><td class="mono">${ab.no_chamber.r2_test_mean}</td><td class="mono">${ab.no_chamber.r2_test_mean_non_drifted_12ch}</td></tr>
         <tr><td>Window W = 60 s</td><td class="mono">${ab.W.W_60.r2_test_mean}</td><td class="mono">${ab.W.W_60.r2_test_mean_non_drifted_12ch}</td></tr>
@@ -2087,7 +2184,9 @@ function renderP3Grid(metricKey) {
     if (metricKey === "rmse_co") return { val: obj.rmse_ppm[0], std: obj.rmse_ppm_std?.[0] ?? null, lowerBetter: true };
     if (metricKey === "rmse_eth") return { val: obj.rmse_ppm[1], std: obj.rmse_ppm_std?.[1] ?? null, lowerBetter: true };
     if (metricKey === "r2_co") return { val: obj.r2[0], std: obj.r2_std?.[0] ?? null, lowerBetter: false };
-    return { val: obj.r2[1], std: obj.r2_std?.[1] ?? null, lowerBetter: false };
+    if (metricKey === "r2_eth") return { val: obj.r2[1], std: obj.r2_std?.[1] ?? null, lowerBetter: false };
+    if (metricKey === "lag_co") return { val: obj.lag_s?.[0] ?? 0, std: obj.lag_s_std?.[0] ?? null, lowerBetter: true };
+    return { val: obj.lag_s?.[1] ?? 0, std: obj.lag_s_std?.[1] ?? null, lowerBetter: true };
   };
   let html = `<table><thead><tr><th>Fraksi</th>${lams.map(l => `<th>λ=${l}</th>`).join("")}<th>Physics-Only</th></tr></thead><tbody>`;
   const physV = getVal(p3.physics_only);
@@ -2138,7 +2237,7 @@ async function loadPinnTab() {
     <strong>Analisis Kompromi Fisika (λ):</strong><br>
     • <strong>Kapan membantu:</strong> ${help.when_physics_helps || ""}<br>
     • <strong>Kapan merugikan:</strong> ${help.when_physics_hurts || ""}<br>
-    • <strong>Evaluasi Uji:</strong> ${help.residual_on_test_inputs || ""}`;
+    • <strong>Evaluasi Uji:</strong> ${help.unlabeled_test_input_residual || help.residual_on_test_inputs || ""}`;
 
   const p4 = d.part4_results, p4a = d.part4_analysis, sampleNames = Object.keys(p4);
   document.getElementById("p4Kpis").innerHTML = [
@@ -2157,6 +2256,19 @@ async function loadPinnTab() {
         <td class="mono">${p4[sampleNames[0]].tau[i].toFixed(2)}</td><td class="mono">${p4[sampleNames[1]].tau[i].toFixed(2)}</td><td class="mono">${p4[sampleNames[2]].tau[i].toFixed(2)}</td>
       </tr>`).join("")}</tbody>
     </table>`;
+  const tms = p4a.tau_min_sensitivity || {};
+  const tmsKeys = Object.keys(tms);
+  if (tmsKeys.length) {
+    document.getElementById("p4TauMinWrap").innerHTML = `
+      <h3>Sensitivitas Batas Bawah Konstanta Waktu τ_min (Bagian 4.3 · eth-1_exp102)</h3>
+      <div class="scroll-tbl"><table>
+        <thead><tr><th>τ_min (s)</th><th>min τ_i Terestimasi (s)</th><th>Median τ_i (s)</th><th>Mean R² (16 Sensor)</th><th>Fit MSE</th></tr></thead>
+        <tbody>${tmsKeys.map(k => { const r = tms[k]; return `<tr>
+          <td class="mono"><strong>${k}${k==="1.0"?" (Baku)":""}</strong></td><td class="mono">${r.min_tau_est}</td>
+          <td class="mono">${r.median_tau_est}</td><td class="mono">${r.mean_r2}</td><td class="mono">${r.fit_mse}</td>
+        </tr>`; }).join("")}</tbody>
+      </table></div>`;
+  }
   await runMlCvLab();
 }
 document.getElementById("p2MetricSel").addEventListener("change", e => { if (window._pinnData) renderP3Grid(e.target.value); });
@@ -2208,12 +2320,12 @@ async function runMlCvLab() {
 
   const res = await fetch(`/api/ml_cv_lab?${qs.toString()}`);
   const d = await res.json();
-  if (d.error) { ban.className = "banner err"; ban.textContent = "Error: " + d.error; return; }
+  if (d.error) { ban.className = "banner danger"; ban.textContent = "Error: " + d.error; return; }
   window._lastMlCvData = d;
 
   const cfg = d.config, act = d.active, g1 = cfg.gas1_label || "CO";
   if (cfg.cv_mode === "random") {
-    ban.className = "banner err";
+    ban.className = "banner danger";
     ban.innerHTML = `⚠️ <strong>PERINGATAN DATA LEAKAGE (Random K-Fold CV):</strong> Pada sinyal kontinu 1 Hz, pengacakan titik membuat sampel tetangga (t±1s) bocor antara latih &amp; validasi! Skor CV tampak sangat kecil (<strong>${act.cv_rmse_co} ppm</strong>) padahal di Test Set <code>[24000, akhir] s</code> melonjak ke <strong>${act.test_rmse_co} ppm</strong> (Optimism Gap = <strong>${act.optimism_gap_co >= 0 ? "+" : ""}${act.optimism_gap_co} ppm</strong>) serta memilih &alpha; terlalu kecil (&alpha;*=${act.selected_alpha}). Gunakan <strong>Blocked K-Fold + Embargo</strong> atau <strong>Walk-Forward</strong>!`;
   } else {
     const gapTxt = act.optimism_gap_co >= 0 ? `+${act.optimism_gap_co}` : `${act.optimism_gap_co}`;
@@ -2304,8 +2416,13 @@ async function loadBonusTab() {
   const data = window._pinnData || await (await fetch("/api/pinn_explorer")).json();
   window._pinnData = data;
   const b = data.bonus_uci270, ov = b.b3_overall_batches_3_to_10;
+  const emaCorr = b.b1_ema_analysis?.empirical_corr_vs_deltaR?.["ema_rise_0.001"]?.abs_mean_r;
+  const amb = b.ambiguity_analysis || {};
+  const pcaTop2 = (amb.pca_explained_variance_top5 || [0.7207, 0.2149]).slice(0, 2).map(v => (v * 100).toFixed(1) + "%");
+  const cosVals = Object.values(amb.beta_pca_collinearity || {}).map(x => Number(x.abs_cos_beta_pc1 || 0));
+  const cosRange = cosVals.length ? `${Math.min(...cosVals).toFixed(3)}–${Math.max(...cosVals).toFixed(3)}` : "0.955–0.997";
   document.getElementById("bonusKpis").innerHTML = `
-    <div class="kpi"><div class="k-lbl">EMA τ(α=0.001)</div><div class="k-val">${data.ema_taus["0.001"]} smp</div><div class="k-note">Korelasi |r| vs ΔR: 0,933</div></div>
+    <div class="kpi"><div class="k-lbl">EMA τ(α=0.001)</div><div class="k-val">${data.ema_taus["0.001"]} smp</div><div class="k-note">Korelasi |r| vs ΔR: ${emaCorr ? emaCorr.toFixed(3) : "0.933"}</div></div>
     <div class="kpi k-rose"><div class="k-lbl">Rel RMSE Data-Ridge (B3–10)</div><div class="k-val">${ov.rel_rmse_data_ridge.toFixed(3)}</div><div class="k-note">Dilatih hanya Batch 1–2</div></div>
     <div class="kpi k-amber"><div class="k-lbl">Rel RMSE Data-MLP (B3–10)</div><div class="k-val">${ov.rel_rmse_data_mlp.toFixed(3)}</div><div class="k-note">Ekstrapolasi non-linear</div></div>
     <div class="kpi k-emerald"><div class="k-lbl">Rel RMSE Physics Decoder</div><div class="k-val">${ov.rel_rmse_physics_decoder.toFixed(3)}</div><div class="k-note">Tekan galat drift ~86%</div></div>
@@ -2314,12 +2431,16 @@ async function loadBonusTab() {
   document.getElementById("bonusTableWrap").innerHTML = `
     <table>
       <thead><tr><th>Batch</th><th>Peran</th><th>N</th><th>Ridge</th><th>MLP</th><th>Physics Dec.</th></tr></thead>
-      <tbody>${b.b3_batch_comparison.map(r => `<tr>
-        <td class="mono">B${r.batch}</td><td>${r.split}</td><td class="mono">${r.n_samples}</td>
+      <tbody>${b.b3_batch_comparison.map(r => `<tr ${r.worsened_vs_mlp && r.batch>=3 ? 'style="background:var(--amber-soft);"' : ''}>
+        <td class="mono">B${r.batch}${r.worsened_vs_mlp && r.batch>=3 ? '*' : ''}</td><td>${r.split}</td><td class="mono">${r.n_samples}</td>
         <td class="mono">${r.rel_rmse_data_ridge.toFixed(3)}</td><td class="mono">${r.rel_rmse_data_mlp.toFixed(3)}</td>
         <td class="mono"><strong>${r.rel_rmse_physics_decoder.toFixed(3)}</strong></td>
       </tr>`).join("")}</tbody>
     </table>`;
+  document.getElementById("bonusAmbigWrap").innerHTML = `
+    <div class="banner warn" style="margin-bottom:0;">
+      <strong>Analisis Ambiguitas &amp; Pengecualian Batch 5 (Bonus B.3):</strong> Dekomposisi PCA ruang <code>ln(ΔR)</code> menangkap <code>${pcaTop2.join(" + ")}</code> variansi (PC1+PC2), sementara vektor sensitivitas hukum daya <code>β_g</code> seluruh 6 gas nyaris kolinear sempurna dengan PC1 (<code>|cos(β_g, PC1)| = ${cosRange}</code>). Karena transformasi <code>δ(b) ↦ δ(b) + ηβ, ln(c) ↦ ln(c) - η</code> invarian pada rekonstruksi tanpa label, Batch 5 (<code>N=197</code>, rentang sempit 100–250 ppmv tanpa toluena) menyerap pergeseran rerata <code>ln c</code> ke offset drift <code>δ_s(b)</code> sehingga Rel-RMSE naik tipis (0,382 vs 0,237 MLP).
+    </div>`;
 }
 
 document.getElementById("btnRunUnitTests").addEventListener("click", async () => {
@@ -2340,27 +2461,41 @@ document.getElementById("btnRunUnitTests").addEventListener("click", async () =>
 // ============================================================================
 // PRESET ENGINE, EXPORTS & COMMAND PALETTE (CTRL+K)
 // ============================================================================
+function _resetDspModeControls() {
+  document.getElementById("dspUnit").value = "conductance";
+  document.getElementById("dspBaseline").value = "none";
+  document.getElementById("dspDetrend").value = "none";
+  document.getElementById("dspKind").value = "lowpass";
+  document.getElementById("dspDeriv").value = "0";
+  document.getElementById("dspOrder").value = "3";
+  document.getElementById("dspAlign").value = "zero";
+}
+
 function applyNamedCase(code) {
   if (!code) return;
   if (code === "case_322_fault") {
     document.getElementById("clsDatasetSel").value = "uci322"; switchTab("tab1"); loadClassifier();
   } else if (code === "case_322_40hz") {
+    _resetDspModeControls();
     document.getElementById("dspDataset").value = "uci322_100hz"; document.getElementById("dspMixture").value = "ethylene_CO";
     document.getElementById("dspChannel").value = "3"; onDatasetChanged(true);
     document.getElementById("dspEngine").value = "fir"; document.getElementById("dspWin").value = "61";
     document.getElementById("dspEngineB").value = "off"; switchTab("tab2"); runDspLab();
   } else if (code === "case_322_duel") {
+    _resetDspModeControls();
     document.getElementById("dspDataset").value = "uci322_1hz"; document.getElementById("dspMixture").value = "ethylene_CO";
     document.getElementById("dspChannel").value = "0"; onDatasetChanged(true);
-    document.getElementById("dspEngine").value = "savgol"; document.getElementById("dspWin").value = "15";
+    document.getElementById("dspEngine").value = "savgol"; document.getElementById("dspWin").value = "15"; document.getElementById("dspOrder").value = "2";
     document.getElementById("dspEngineB").value = "butter"; document.getElementById("dspWinB").value = "21";
     switchTab("tab2"); runDspLab();
   } else if (code === "case_308_fb") {
+    _resetDspModeControls();
     document.getElementById("dspDataset").value = "uci308"; document.getElementById("dspSampleIdx").value = "2";
     document.getElementById("dspChannel").value = "3"; onDatasetChanged(true);
     document.getElementById("dspTStart").value = "40"; document.getElementById("dspTEnd").value = "170";
     document.getElementById("dspEngine").value = "butter"; document.getElementById("dspKind").value = "highpass";
     document.getElementById("dspCutoff").value = "0.07"; document.getElementById("dspAlign").value = "both";
+    document.getElementById("dspEngineB").value = "off";
     switchTab("tab2"); runDspLab();
   } else if (code === "case_308_array") {
     document.getElementById("dspDataset").value = "uci308"; document.getElementById("dspSampleIdx").value = "2";
