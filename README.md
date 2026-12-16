@@ -29,7 +29,8 @@ eas-sps-pinn-enose/
 ├── eas_data.py                     # [Kontrak Starter] Loader UCI 308/270/322, interpolasi 100 Hz, cache_322
 ├── eas_physics.py                  # [Kontrak Starter] chamber_response (Pers. 2), MOXArray (Pers. 3 & 5), EMA
 ├── eas_pinn.py                     # [Kontrak Starter] Runner CLI terpadu (--part 1|2|3|4|bonus|all), SEED=2026
-├── EAS_PINN_Studio.exe             # Aplikasi Desktop Windows mandiri (auto-sync GitHub + App Mode)
+├── EAS_PINN_Studio.exe             # Aplikasi Desktop Windows mandiri (Offline-Ready + App Mode)
+├── Jalankan_GUI.bat                # Peluncur 1-klik Command Studio (langsung mode offline untuk dosen/penguji)
 │
 ├── desktop/                        # Sumber & aset launcher aplikasi desktop Windows (.NET Framework)
 │   ├── EAS_PINN_Studio.cs          # Kode sumber C# Control Center, auto git pull, & launcher --app
@@ -73,7 +74,7 @@ eas-sps-pinn-enose/
 │
 └── report/
     ├── main.tex                    # Sumber LaTeX IEEEtran 2 kolom
-    └── main.pdf                    # Laporan final PDF (9 halaman, batas maks 12 halaman)
+    └── main.pdf                    # Laporan final PDF (10 halaman, batas maks 12 halaman)
 ```
 
 ---
@@ -122,7 +123,7 @@ python eas_pinn.py --part bonus          # Bagian Bonus (UCI 270 drift 36 bulan)
 ```
 
 ### 4. Buka Aplikasi Desktop / Command Studio Interaktif Engineer
-- **Cara App (Otomatis Sinkron GitHub):** Klik ganda **`EAS_PINN_Studio.exe`** di root proyek (atau [`dashboard/launch_windows.bat`](dashboard/launch_windows.bat)). Saat dibuka, aplikasi otomatis memeriksa & melakukan `git pull --ff-only origin main` jika ada revisi baru di GitHub, menyalakan backend Python, lalu membuka jendela App desktop (`Edge/Chrome --app`).
+- **Cara 1-Klik Offline (Dosen / Penguji):** Klik ganda **`Jalankan_GUI.bat`** atau **`EAS_PINN_Studio.exe`** di folder utama proyek (atau [`dashboard/launch_windows.bat`](dashboard/launch_windows.bat)). Studio langsung berjalan **100% offline** tanpa koneksi internet, menyalakan server lokal, dan membuka jendela App desktop (`Edge/Chrome --app`). Opsional: jalankan `EAS_PINN_Studio.exe --sync` bila ingin menarik revisi terbaru dari GitHub saat online.
 - **Cara Terminal:**
 ```powershell
 python dashboard/server.py --port 8050

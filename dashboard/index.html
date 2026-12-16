@@ -103,13 +103,13 @@
     }
     .brand-title { display: flex; align-items: center; gap: 7px; flex-wrap: nowrap; min-width: 0; }
     .brand-title h1 { margin: 0; font-size: 14.5px; font-weight: 800; letter-spacing: 0.2px; color: #fff; white-space: nowrap; }
-    .brand-sub { font-size: 10.8px; color: #cbd5e1; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 440px; }
-    .top-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 5px; flex-shrink: 0; }
+    .brand-sub { font-size: 10.5px; color: #cbd5e1; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 490px; }
+    .top-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; flex-shrink: 0; }
     @media (max-width: 1180px) { .topbar { flex-wrap: wrap; } .top-actions { flex-wrap: wrap; } }
 
     .tbtn, .tpill {
       display: inline-flex; align-items: center; gap: 4px;
-      padding: 4px 8px; border-radius: 6px; font-size: 11.4px; font-weight: 600;
+      padding: 4px 7px; border-radius: 6px; font-size: 11px; font-weight: 600;
       border: 1px solid rgba(148, 163, 184, 0.3);
       background: rgba(15, 24, 43, 0.72); color: #f1f5f9;
       cursor: pointer; text-decoration: none; white-space: nowrap;
@@ -127,7 +127,7 @@
       background: rgba(16, 185, 129, 0.18); border: 1px solid rgba(16, 185, 129, 0.45); color: #34d399;
     }
     .top-select {
-      max-width: 195px; padding: 4px 6px; border-radius: 6px; font-size: 11.4px; font-weight: 600;
+      max-width: 175px; padding: 4px 6px; border-radius: 6px; font-size: 11px; font-weight: 600;
       background: #0a1222; color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.36); cursor: pointer;
     }
     .kbd {
@@ -268,7 +268,7 @@
     .kpi.k-cyan::before { background: var(--cyan); }
     .k-lbl { font-size: 10.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.45px; }
     .k-val { font-size: 17px; font-weight: 800; color: var(--text); margin-top: 2px; font-variant-numeric: tabular-nums; font-family: var(--mono); }
-    .k-note { font-size: 11px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .k-note { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.32; }
 
     /* BANNERS & BADGES */
     .banner {
@@ -431,7 +431,7 @@
       <option value="case_ml_cv">8. UCI 322: Lab ML Tradisional + Cross-Validation</option>
       <option value="case_bonus">9. Bonus UCI 270: Drift 36 Bulan (-86% Error)</option>
     </select>
-    <button class="tpill live" id="statusPill" title="Klik untuk sinkronisasi revisi terbaru dari GitHub (git pull)"><span class="live-dot"></span> Live · Cek Sync</button>
+    <button class="tpill live" id="statusPill" title="Mode Offline-Ready — Klik untuk sinkron dengan GitHub bila online"><span class="live-dot"></span> Offline-Ready</button>
     <button class="tbtn" id="btnTheme" title="Ganti Tema Gelap / Terang">☀ Tema</button>
     <button class="tbtn sky" id="btnTopCsv" title="Unduh CSV Sinyal Aktif">CSV</button>
     <button class="tbtn emerald" id="btnTopGp" title="Unduh Script Gnuplot (.gp)">.gp</button>
@@ -1234,15 +1234,20 @@ function drawLines(canvas, seriesList, opts = {}) {
     ctx.fillText(Math.abs(xv) >= 1000 ? xv.toFixed(0) : xv.toFixed(3).replace(/\.?0+$/, ""), gx, pad.t + ph + 15);
   }
 
-  // Vertical markers
+  // Vertical markers (stagger overlapping consecutive labels vertically)
   if (opts.vlines) {
+    let prevLx = -1e9;
+    let stagger = 0;
     for (const vl of opts.vlines) {
       if (vl.x >= xmin && vl.x <= xmax) {
         const vx = mapX(vl.x);
+        const lx = Math.min(vx + 4, pad.l + pw - 82);
+        stagger = Math.abs(lx - prevLx) < 92 ? (stagger + 1) % 3 : 0;
+        prevLx = lx;
         ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = vl.color || "#f59e0b";
         ctx.beginPath(); ctx.moveTo(vx, pad.t); ctx.lineTo(vx, pad.t + ph); ctx.stroke();
         ctx.fillStyle = vl.color || "#f59e0b"; ctx.textAlign = "left";
-        ctx.fillText(vl.label || "", Math.min(vx + 4, pad.l + pw - 78), pad.t + 12);
+        ctx.fillText(vl.label || "", lx, pad.t + 12 + stagger * 13);
         ctx.restore();
       }
     }
@@ -1604,10 +1609,18 @@ function loadToSignalLab(dsKey) {
 async function loadClassifier(extra = "") {
   const ds = document.getElementById("clsDatasetSel").value;
   document.getElementById("clsContent").innerHTML = "<p class='sub'>Memproses klasifikasi & PCA...</p>";
-  const res = await fetch(`/api/classify?dataset=${ds}${extra}`);
-  const d = await res.json();
-  window._lastClsData = d;
-  renderClassifierFromCache(d);
+  try {
+    const res = await fetch(`/api/classify?dataset=${ds}${extra}`);
+    const d = await res.json();
+    if (!res.ok || d.error) {
+      document.getElementById("clsContent").innerHTML = `<div class="note-box"><strong>Dataset mentah belum tersedia lokal (${ds}):</strong> ${d.error || "File belum ditemukan"}. Tab P2/P3/Bonus, Galeri 14 Figur, 38 Uji Unit NumPy vs SciPy, dan Laporan PDF tetap aktif 100% offline.</div>`;
+      return;
+    }
+    window._lastClsData = d;
+    renderClassifierFromCache(d);
+  } catch (err) {
+    document.getElementById("clsContent").innerHTML = `<div class="note-box">Gagal memuat klasifikasi offline: ${err}</div>`;
+  }
 }
 
 function renderClassifierFromCache(d) {
@@ -1680,6 +1693,9 @@ function renderClassifierFromCache(d) {
       { label: "Train Batch 1-2", x: d.batch_acc.map(b=>b.batch), y: d.batch_acc.map(b=>b.acc_train_b1_2_pct), color: "#f43f5e", points: true, width: 2.2 }
     ], { ymin: 0, ymax: 105, xlabel: "Test Batch (1..10)" });
   } else {
+    const isCoMix = (d.mixture || "").toLowerCase().includes("co");
+    const ch2Title = isCoMix ? "ch2 (Rusak)" : "ch2 (Normal)";
+    const ch2Legend = isCoMix ? "ch2 (Faulty)" : "ch2 (Valid)";
     wrap.innerHTML = `
       <div style="margin-bottom:10px; display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap;">
         <div style="display:flex; gap:8px; align-items:center;">
@@ -1695,7 +1711,7 @@ function renderClassifierFromCache(d) {
         ${d.phases.map(ph => `<div class="kpi"><div class="k-lbl">${ph.name}</div><div class="k-val">${ph.range_s[0]}–${Math.round(ph.range_s[1])}s</div><div class="k-note">${ph.n_1hz} titik · ${ph.role}</div></div>`).join("")}
       </div>
       <div class="grid-2">
-        <div><h3>Rekaman 11,7 Jam (1 Hz): ch1 (Valid) vs ch2 (Rusak) vs ch5</h3><canvas id="cvCls322Line" class="plot plot-tall"></canvas></div>
+        <div><h3>Rekaman 11,7 Jam (1 Hz): ch1 (Valid) vs ${ch2Title} vs ch5</h3><canvas id="cvCls322Line" class="plot plot-tall"></canvas></div>
         <div class="scroll-tbl" style="max-height:360px;">
           <table><thead><tr><th>Kanal</th><th>Status</th><th>≤0 (Post-1200s)</th><th>Min</th><th>Maks</th><th>Median</th></tr></thead>
           <tbody>${d.channel_health.map(c => `<tr><td class="mono">${c.channel}</td><td><span class="badge ${c.status==='VALID'?'b-teal':'b-red'}">${c.status}</span></td><td class="mono">${c.pct_le_zero_post_warmup}%</td><td class="mono">${c.min}</td><td class="mono">${c.max}</td><td class="mono">${c.median}</td></tr>`).join("")}</tbody></table>
@@ -1703,7 +1719,7 @@ function renderClassifierFromCache(d) {
       </div>`;
     drawLines(document.getElementById("cvCls322Line"), [
       { label: "ch1 (Valid)", x: d.timeline.t, y: d.timeline.ch1, color: "#38bdf8" },
-      { label: "ch2 (Faulty)", x: d.timeline.t, y: d.timeline.ch2, color: "#f43f5e", width: 1.1 },
+      { label: ch2Legend, x: d.timeline.t, y: d.timeline.ch2, color: isCoMix ? "#f43f5e" : "#a78bfa", width: 1.1 },
       { label: "ch5 (Valid)", x: d.timeline.t, y: d.timeline.ch5, color: "#10b981" }
     ], { xlabel: "Waktu (s)", vlines: [{x:1200, label:"1200s Train", color:"#f59e0b"}, {x:19440, label:"19440s Val", color:"#a78bfa"}, {x:24000, label:"24000s Test", color:"#f43f5e"}] });
   }
@@ -1713,6 +1729,15 @@ document.getElementById("clsDatasetSel").addEventListener("change", () => loadCl
 // ============================================================================
 // SIDEBAR SIGNAL CONTROLS & TAB 2 (SIGNAL LAB + DUEL FILTER + STREAM + ZOOM)
 // ============================================================================
+function _syncSidebarStatusLabel() {
+  const ds = document.getElementById("dspDataset").value;
+  const eng = document.getElementById("dspEngine").value;
+  const engB = document.getElementById("dspEngineB").value;
+  const fsTxt = ds === "uci308" ? "25 Hz" : (ds === "uci322_100hz" ? "100 Hz" : "1 Hz");
+  const sb = document.getElementById("sbLeft");
+  if (sb) sb.textContent = `Dataset: ${ds} · Fs = ${fsTxt} · Filter A: ${eng} · Filter B: ${engB}`;
+}
+
 function onDatasetChanged(autoResetBand = true) {
   const ds = document.getElementById("dspDataset").value;
   document.getElementById("grpMixture").style.display = ds === "uci308" ? "none" : "block";
@@ -1735,6 +1760,7 @@ function onDatasetChanged(autoResetBand = true) {
   }
   document.getElementById("grpFcHigh").style.display = document.getElementById("dspKind").value === "bandpass" ? "block" : "none";
   _zoomWindow = null;
+  _syncSidebarStatusLabel();
 }
 document.getElementById("dspDataset").addEventListener("change", () => onDatasetChanged(true));
 document.getElementById("dspKind").addEventListener("change", e => {
@@ -2061,6 +2087,7 @@ async function runArrayLab() {
   const d = await res.json();
   _lastArrayData = d;
   renderArrayCharts(d);
+  document.getElementById("sbLeft").textContent = `Tab 3 Array 16-Sensor · ${d.title} · n=${d.n_samples}`;
 }
 
 function renderArrayCharts(d) {
@@ -2123,6 +2150,7 @@ async function runP1Sim() {
   const d = await res.json();
   window._lastP1Data = d;
   renderP1Charts(d);
+  document.getElementById("sbLeft").textContent = `Tab 4 Simulator ODE P1 · ${d.channel} · R²=${d.slice_metrics.r2} · Chamber=${d.params_used.use_chamber ? 'ON' : 'OFF'}`;
 }
 
 function renderP1Charts(d) {
@@ -2340,6 +2368,7 @@ async function runMlCvLab() {
     <div class="kpi k-violet"><div class="k-lbl">Effective Lag (${g1} / C2H4)</div><div class="k-val">${act.test_lag_co} / ${act.test_lag_eth} s</div><div class="k-note">Korelasi silang vs setpoint [24000, akhir]</div></div>`;
 
   renderMlCvCharts(d);
+  document.getElementById("sbLeft").textContent = `Tab 5 ML-CV (${cfg.mixture} · ${cfg.feature_set} · ${cfg.cv_mode}) · α*=${act.selected_alpha} · Test RMSE=${act.test_rmse_co} ppm`;
 
   // Table 1: 3 CV Schemes Comparison
   document.getElementById("mlCvSchemeTbl").innerHTML = `
@@ -2524,8 +2553,16 @@ document.getElementById("btnApplyGlobal").addEventListener("click", () => {
   else if (t === "tab5") runMlCvLab();
   else { if (t !== "tab2") switchTab("tab2"); runDspLab(); }
 });
-document.getElementById("btnTopCsv").addEventListener("click", () => { window.location.href = `/api/export_csv?${buildDspQuery()}`; });
-document.getElementById("btnTopGp").addEventListener("click", () => { window.location.href = `/api/export_gnuplot?${buildDspQuery()}`; });
+function _triggerDownloadUrl(url) {
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+document.getElementById("btnTopCsv").addEventListener("click", () => { _triggerDownloadUrl(`/api/export_csv?${buildDspQuery()}`); });
+document.getElementById("btnTopGp").addEventListener("click", () => { _triggerDownloadUrl(`/api/export_gnuplot?${buildDspQuery()}`); });
 
 let _cmdEntries = [];
 function buildCommandPaletteItems() {
@@ -2587,8 +2624,9 @@ async function refreshSyncPill(doFetch = false) {
     const pill = document.getElementById("statusPill");
     if (!pill) return;
     const behindTag = g.behind > 0 ? ` (↓${g.behind} revisi!)` : "";
-    pill.innerHTML = `<span class="live-dot" style="background:${g.behind > 0 ? '#f59e0b' : '#10b981'}"></span> Git ${g.commit}${behindTag}`;
-    pill.title = `Branch: ${g.branch} | Commit: ${g.commit} — ${g.last_msg || ''}. Klik untuk git pull dari GitHub.`;
+    const modeTag = g.fetch_ok === true ? `Git ${g.commit}` : `Offline · ${g.commit}`;
+    pill.innerHTML = `<span class="live-dot" style="background:${g.behind > 0 ? '#f59e0b' : '#10b981'}"></span> ${modeTag}${behindTag}`;
+    pill.title = `Mode Offline-Ready | Branch: ${g.branch} | Commit: ${g.commit}. Klik untuk sinkron dengan GitHub (bila online).`;
   } catch {}
 }
 
@@ -2615,7 +2653,7 @@ document.getElementById("statusPill").addEventListener("click", async () => {
 });
 
 populateChannelSelects();
-initOverview().then(() => { loadClassifier(); refreshSyncPill(true); });
+initOverview().then(() => { loadClassifier(); refreshSyncPill(false); });
 </script>
 </body>
 </html>

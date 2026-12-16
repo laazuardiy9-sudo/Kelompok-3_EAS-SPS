@@ -26,7 +26,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Tuple
 
 import numpy as np
-from scipy import signal as sp_signal
 
 DASH_DIR = pathlib.Path(__file__).resolve().parent
 ROOT_DIR = DASH_DIR.parent
@@ -45,7 +44,6 @@ from eas_data import (  # noqa: E402
     load_uci308,
     load_uci322_raw,
 )
-from eas_physics import ema_tau_from_alpha  # noqa: E402
 from enose_sps import dsp  # noqa: E402
 
 BOOT_TS = time.time()
@@ -314,6 +312,7 @@ def _apply_single_filter(
     spec_win: str,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, float, float | None]:
     """Run one pure-NumPy filter pipeline and verify against SciPy when applicable."""
+    from scipy import signal as sp_signal  # lazy import so offline server boot stays < 0.5s
     n = x.size
     win_eff = max(3, min(win_sz if win_sz % 2 == 1 else win_sz + 1, n if n % 2 == 1 else max(3, n - 1)))
     poly_eff = max(1, min(poly, win_eff - 1))
@@ -1682,7 +1681,45 @@ def _run_git_cmd(args: List[str], timeout_s: float = 6.0) -> Tuple[int, str, str
         return 1, "", str(exc)
 
 
+_GIT_INFO_CACHE: Dict[str, Any] | None = None
+
+
+def _read_git_head_fast() -> Dict[str, Any]:
+    """Read branch & commit directly from .git/HEAD without spawning git.exe (< 0.2 ms)."""
+    branch = "main"
+    commit = "local"
+    try:
+        head_file = ROOT_DIR / ".git" / "HEAD"
+        if head_file.exists():
+            txt = head_file.read_text(encoding="utf-8", errors="ignore").strip()
+            if txt.startswith("ref:"):
+                ref_rel = txt.split(":", 1)[1].strip()
+                branch = ref_rel.split("/")[-1] or branch
+                ref_file = ROOT_DIR / ".git" / ref_rel
+                if ref_file.exists():
+                    commit = ref_file.read_text(encoding="utf-8", errors="ignore").strip()[:7] or commit
+            elif txt:
+                commit = txt[:7]
+    except Exception:
+        pass
+    return {
+        "commit": commit,
+        "branch": branch,
+        "last_msg": "Offline Ready",
+        "dirty": False,
+        "behind": 0,
+        "fetch_ok": None,
+        "remote_url": "",
+    }
+
+
 def _git_info(fetch: bool = False) -> Dict[str, Any]:
+    global _GIT_INFO_CACHE
+    if not fetch and _GIT_INFO_CACHE is not None:
+        return dict(_GIT_INFO_CACHE)
+    if not fetch:
+        _GIT_INFO_CACHE = _read_git_head_fast()
+        return dict(_GIT_INFO_CACHE)
     _, head_short, _ = _run_git_cmd(["rev-parse", "--short", "HEAD"])
     _, branch, _ = _run_git_cmd(["rev-parse", "--abbrev-ref", "HEAD"])
     _, last_msg, _ = _run_git_cmd(["log", "-1", "--pretty=%s"])
@@ -1698,7 +1735,7 @@ def _git_info(fetch: bool = False) -> Dict[str, Any]:
             rc_b, b_cnt, _ = _run_git_cmd(["rev-list", "--count", f"HEAD..origin/{branch}"])
             if rc_b == 0 and b_cnt.isdigit():
                 behind = int(b_cnt)
-    return {
+    info = {
         "commit": head_short or "local",
         "branch": branch or "main",
         "last_msg": last_msg,
@@ -1707,9 +1744,12 @@ def _git_info(fetch: bool = False) -> Dict[str, Any]:
         "fetch_ok": fetch_ok,
         "remote_url": remote_url,
     }
+    _GIT_INFO_CACHE = dict(info)
+    return info
 
 
 def _git_pull_sync() -> Dict[str, Any]:
+    global _GIT_INFO_CACHE
     info_before = _git_info(fetch=True)
     if info_before["dirty"]:
         return {
@@ -1724,7 +1764,10 @@ def _git_pull_sync() -> Dict[str, Any]:
     rc, out, err = _run_git_cmd(["pull", "--ff-only", "origin", branch], timeout_s=15.0)
     if rc == 0:
         _load_json_cached.cache_clear()
-    info_after = _git_info(fetch=False)
+        _GIT_INFO_CACHE = None
+    info_after = _read_git_head_fast() if rc == 0 else info_before
+    if rc == 0:
+        _GIT_INFO_CACHE = dict(info_after)
     updated = info_after["commit"] != info_before["commit"]
     restart_needed = any(f.endswith("dashboard/server.py") or f.endswith("eas_data.py") for f in changed)
     return {
@@ -1817,10 +1860,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_bytes(APP_ICON_SVG.encode("utf-8"), "image/svg+xml; charset=utf-8")
                 return
 
+            if path == "/favicon.ico":
+                ico_path = ROOT_DIR / "desktop" / "app.ico"
+                if ico_path.exists():
+                    self._send_file(ico_path, "image/x-icon")
+                else:
+                    self._send_bytes(APP_ICON_SVG.encode("utf-8"), "image/svg+xml; charset=utf-8")
+                return
+
             if path == "/api/health":
                 git = _git_info(fetch=False)
                 self._send_json({
                     "status": "ok",
+                    "app_rev": "3.1-offline",
                     "uptime_s": round(time.time() - BOOT_TS, 1),
                     "commit": git["commit"],
                     "branch": git["branch"],
@@ -1858,10 +1910,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 p4a = _load_json_cached("results/part4_analysis.json")
                 bonus = _load_json_cached("results/bonus_uci270_summary.json")
                 figs = sorted([f.name for f in FIGURES_DIR.glob("*.png")]) if FIGURES_DIR.exists() else []
-                uci308_samples = [
-                    {"idx": i, "exp": m["exp"], "lab": m["lab"], "gas": m["gas"]}
-                    for i, m in enumerate(_get_uci308()["sample_meta"])
-                ]
+                try:
+                    uci308_samples = [
+                        {"idx": i, "exp": m["exp"], "lab": m["lab"], "gas": m["gas"]}
+                        for i, m in enumerate(_get_uci308()["sample_meta"])
+                    ]
+                except Exception:
+                    uci308_samples = []
 
                 self._send_json({
                     "uptime_s": round(time.time() - BOOT_TS, 1),
@@ -2097,7 +2152,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     "part4_results": _load_json_cached("results/part4_results.json"),
                     "part4_analysis": _load_json_cached("results/part4_analysis.json"),
                     "bonus_uci270": _load_json_cached("results/bonus_uci270_summary.json"),
-                    "ema_taus": {str(a): round(float(ema_tau_from_alpha(a, ts=1.0)), 3) for a in (0.001, 0.01, 0.1)},
+                    "ema_taus": {str(a): round(float(-1.0 / math.log(1.0 - a)), 3) for a in (0.001, 0.01, 0.1)},
                 })
                 return
 
@@ -2147,6 +2202,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, status=500)
 
 
+class _ReusableHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="EAS SPS PINN Interactive Engineer Command Studio")
     parser.add_argument("--host", default="127.0.0.1")
@@ -2154,7 +2214,7 @@ def main() -> None:
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
 
-    server = ThreadingHTTPServer((args.host, args.port), DashboardHandler)
+    server = _ReusableHTTPServer((args.host, args.port), DashboardHandler)
     url = f"http://{args.host}:{args.port}/"
     print(f"EAS SPS PINN Command Studio running at {url}", flush=True)
     if not args.no_browser:

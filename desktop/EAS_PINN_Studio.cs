@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -12,7 +13,7 @@ namespace EasPinnStudio
     public class StudioControlForm : Form
     {
         private readonly string rootDir;
-        private readonly int port;
+        private int port;
         private readonly bool autoOpenApp;
         private readonly bool autoSyncOnBoot;
         private readonly object backendLock = new object();
@@ -21,6 +22,7 @@ namespace EasPinnStudio
         private int pollInFlight = 0;
         private int verifyInFlight = 0;
         private int syncInFlight = 0;
+        private int restartInFlight = 0;
 
         private Label lblStatusBadge;
         private Label lblTelemetry;
@@ -34,7 +36,7 @@ namespace EasPinnStudio
             this.autoOpenApp = openAppOnReady;
             this.autoSyncOnBoot = doAutoSync;
 
-            this.Text = "EAS SPS PINN Command Studio — Desktop App (GitHub Sync)";
+            this.Text = "EAS SPS PINN Command Studio — Offline Desktop App";
             this.AutoScaleMode = AutoScaleMode.Dpi;
             this.Size = new Size(980, 600);
             this.MinimumSize = new Size(800, 500);
@@ -88,11 +90,11 @@ namespace EasPinnStudio
 
             Label lblSub = new Label
             {
-                Text = "App Mode + Auto-Sync GitHub  |  UCI 308, UCI 270, UCI 322  |  Pure-NumPy DSP + ODE + PINN Autograd",
+                Text = "Offline Ready (App Mode)  |  UCI 308, UCI 270, UCI 322  |  Pure-NumPy DSP + ODE + PINN Autograd",
                 Font = new Font("Segoe UI", 9f, FontStyle.Regular),
                 ForeColor = Color.FromArgb(148, 163, 184),
                 AutoSize = true,
-                MaximumSize = new Size(680, 0),
+                MaximumSize = new Size(560, 0),
                 Location = new Point(18, 41)
             };
 
@@ -129,7 +131,7 @@ namespace EasPinnStudio
 
             lblTelemetry = new Label
             {
-                Text = "Endpoint: http://127.0.0.1:" + port + "  |  Menunggu sinkronisasi GitHub & server Python...",
+                Text = "Endpoint: http://127.0.0.1:" + port + "  |  Mode Offline-Ready — menyalakan server lokal Python...",
                 Font = new Font("Consolas", 9.2f, FontStyle.Regular),
                 ForeColor = Color.FromArgb(56, 189, 248),
                 Dock = DockStyle.Fill
@@ -220,12 +222,14 @@ namespace EasPinnStudio
 
         private void AppendLog(string msg)
         {
-            if (this.IsDisposed) return;
+            if (this.IsDisposed || txtLog == null || txtLog.IsDisposed) return;
             if (this.InvokeRequired)
             {
                 try { this.BeginInvoke(new Action<string>(AppendLog), msg); } catch { }
                 return;
             }
+            if (this.IsDisposed || txtLog.IsDisposed) return;
+            if (txtLog.TextLength > 60000) txtLog.Clear();
             string line = "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + msg + Environment.NewLine;
             txtLog.AppendText(line);
         }
@@ -237,6 +241,11 @@ namespace EasPinnStudio
             {
                 SyncWithGitHub(false);
             }
+            else
+            {
+                AppendLog("[MODE] Mode Offline-Ready aktif (langsung menyalakan server lokal tanpa menunggu GitHub).");
+            }
+            AppendLog("[INFO] Biarkan jendela Studio ini terbuka saat memakai App; menutup jendela ini otomatis menghentikan server Python.");
             EnsureBackendStarted(this.autoOpenApp);
         }
 
@@ -431,7 +440,9 @@ namespace EasPinnStudio
             {
                 Path.Combine(localApp, @"Programs\Python\Python311\python.exe"),
                 Path.Combine(localApp, @"Programs\Python\Python312\python.exe"),
-                Path.Combine(localApp, @"Programs\Python\Python313\python.exe")
+                Path.Combine(localApp, @"Programs\Python\Python313\python.exe"),
+                Path.Combine(localApp, @"Programs\Python\Python310\python.exe"),
+                Path.Combine(localApp, @"Programs\Python\Python314\python.exe")
             };
             foreach (string s in std)
             {
@@ -440,13 +451,34 @@ namespace EasPinnStudio
             return "python";
         }
 
+        private static bool IsPortListening(int p)
+        {
+            try
+            {
+                using (TcpClient probe = new TcpClient())
+                {
+                    IAsyncResult ar = probe.BeginConnect("127.0.0.1", p, null, null);
+                    if (!ar.AsyncWaitHandle.WaitOne(120, false)) return false;
+                    probe.EndConnect(ar);
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static bool CheckHealthSync(int p, out string rawJson)
         {
             rawJson = "";
             try
             {
+                if (!IsPortListening(p)) return false;
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + p + "/api/health");
-                req.Timeout = 1500;
+                req.Proxy = null;
+                req.Timeout = 3000;
+                req.ReadWriteTimeout = 3000;
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                 using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
                 {
@@ -462,14 +494,26 @@ namespace EasPinnStudio
 
         private void RestartBackendSafely()
         {
-            StopOwnedBackend();
-            Thread.Sleep(250);
-            string h;
-            if (CheckHealthSync(this.port, out h))
+            if (Interlocked.CompareExchange(ref restartInFlight, 1, 0) != 0)
             {
-                AppendLog("[WARN] Port " + this.port + " masih dipakai proses lain di luar aplikasi ini (eksternal). Tutup server lain tsb bila ingin kode terbaru aktif.");
+                AppendLog("[INFO] Restart server sedang berlangsung; harap tunggu...");
+                return;
             }
-            EnsureBackendStarted(false);
+            try
+            {
+                StopOwnedBackend();
+                Thread.Sleep(250);
+                string h;
+                if (CheckHealthSync(this.port, out h))
+                {
+                    AppendLog("[WARN] Port " + this.port + " masih dipakai proses lain di luar aplikasi ini (eksternal).");
+                }
+                EnsureBackendStarted(false);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref restartInFlight, 0);
+            }
         }
 
         private void EnsureBackendStarted(bool launchWindowWhenReady)
@@ -477,11 +521,29 @@ namespace EasPinnStudio
             lock (backendLock)
             {
                 string health;
-                if (CheckHealthSync(this.port, out health))
+                if (CheckHealthSync(this.port, out health) && health.IndexOf("\"3.1-offline\"", StringComparison.Ordinal) >= 0)
                 {
                     AppendLog("[OK] Server dashboard aktif di http://127.0.0.1:" + this.port);
                     if (launchWindowWhenReady) OpenNativeAppWindow();
                     return;
+                }
+
+                // Jika port dipakai aplikasi lain atau server versi lama, pindah otomatis ke port bebas
+                int chosenPort = this.port;
+                while (IsPortListening(chosenPort) && !(CheckHealthSync(chosenPort, out health) && health.IndexOf("\"3.1-offline\"", StringComparison.Ordinal) >= 0) && chosenPort < this.port + 10)
+                {
+                    chosenPort++;
+                }
+                if (chosenPort != this.port)
+                {
+                    AppendLog("[PORT] Port " + this.port + " sibuk / versi lama; beralih otomatis ke port " + chosenPort + ".");
+                    this.port = chosenPort;
+                    if (CheckHealthSync(this.port, out health) && health.IndexOf("\"3.1-offline\"", StringComparison.Ordinal) >= 0)
+                    {
+                        AppendLog("[OK] Server dashboard aktif di http://127.0.0.1:" + this.port);
+                        if (launchWindowWhenReady) OpenNativeAppWindow();
+                        return;
+                    }
                 }
 
                 string py = FindPythonExe(this.rootDir);
@@ -503,6 +565,7 @@ namespace EasPinnStudio
                     RedirectStandardOutput = true,
                     RedirectStandardError = true
                 };
+                psi.EnvironmentVariables["PYTHONUNBUFFERED"] = "1";
 
                 try
                 {
@@ -515,7 +578,7 @@ namespace EasPinnStudio
                     ownsBackend = true;
                     AppendLog("[PID] Backend Python aktif dengan PID=" + backendProc.Id);
 
-                    for (int attempt = 0; attempt < 40; attempt++)
+                    for (int attempt = 0; attempt < 60; attempt++)
                     {
                         Thread.Sleep(250);
                         if (backendProc.HasExited)
@@ -540,6 +603,37 @@ namespace EasPinnStudio
             }
         }
 
+        public static void KillProcessTree(Process proc)
+        {
+            if (proc == null) return;
+            try
+            {
+                if (!proc.HasExited)
+                {
+                    using (Process tk = Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "taskkill",
+                        Arguments = "/F /T /PID " + proc.Id,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    }))
+                    {
+                        if (tk != null) tk.WaitForExit(3000);
+                    }
+                }
+            }
+            catch { }
+            try
+            {
+                if (!proc.HasExited)
+                {
+                    proc.Kill();
+                    proc.WaitForExit(1500);
+                }
+            }
+            catch { }
+        }
+
         private void StopOwnedBackend()
         {
             lock (backendLock)
@@ -548,9 +642,8 @@ namespace EasPinnStudio
                 {
                     if (ownsBackend && backendProc != null && !backendProc.HasExited)
                     {
-                        backendProc.Kill();
-                        backendProc.WaitForExit(2000);
-                        AppendLog("[STOP] Backend Python dihentikan bersih.");
+                        KillProcessTree(backendProc);
+                        AppendLog("[STOP] Backend Python dan subproses dihentikan bersih.");
                     }
                 }
                 catch { }
@@ -691,6 +784,7 @@ namespace EasPinnStudio
                     RedirectStandardOutput = true,
                     RedirectStandardError = true
                 };
+                psi.EnvironmentVariables["PYTHONUNBUFFERED"] = "1";
                 using (Process p = Process.Start(psi))
                 {
                     p.OutputDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) AppendLog("  " + e.Data); };
@@ -726,7 +820,7 @@ namespace EasPinnStudio
                     "$s.TargetPath = '" + targetExe.Replace("'", "''") + "'; " +
                     "$s.WorkingDirectory = '" + this.rootDir.Replace("'", "''") + "'; " +
                     (File.Exists(icoPath) ? "$s.IconLocation = '" + icoPath.Replace("'", "''") + "'; " : "") +
-                    "$s.Description = 'EAS SPS PINN Command Studio (GitHub Auto-Sync App)'; " +
+                    "$s.Description = 'EAS SPS PINN Command Studio (Offline Desktop App)'; " +
                     "$s.Save()";
 
                 ProcessStartInfo psi = new ProcessStartInfo
@@ -764,12 +858,13 @@ namespace EasPinnStudio
 
             int port = 8050;
             bool openApp = true;
-            bool autoSync = true;
+            bool autoSync = false;
             bool verifyOnly = false;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--no-app-window" || args[i] == "--no-browser") openApp = false;
                 if (args[i] == "--no-sync") autoSync = false;
+                if (args[i] == "--sync") autoSync = true;
                 if (args[i] == "--verify") verifyOnly = true;
                 if (args[i] == "--port" && i + 1 < args.Length) int.TryParse(args[i + 1], out port);
             }
@@ -807,7 +902,8 @@ namespace EasPinnStudio
                 }
                 finally
                 {
-                    try { if (p != null && !p.HasExited) p.Kill(); } catch { }
+                    StudioControlForm.KillProcessTree(p);
+                    try { if (p != null) p.Dispose(); } catch { }
                 }
             }
 
