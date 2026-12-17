@@ -19,7 +19,7 @@ Semester Ganjil 2026/2027 • Dosen Pengampu: **Ahmad Radhy, S.Si., M.Si.**
 ## Struktur Repositori
 
 ```text
-eas-sps-pinn-enose/
+Kelompok-3_EAS-SPS/
 ├── README.md                       # Dokumentasi utama & panduan reproduksi 1-perintah
 ├── LICENSE                         # Lisensi MIT
 ├── CITATION.cff                    # Metadata sitasi GitHub
@@ -96,8 +96,8 @@ eas-sps-pinn-enose/
 
 ### 1. Instalasi Lingkungan
 ```powershell
-git clone https://github.com/laazuardiy9-sudo/eas-sps-pinn-enose.git
-cd eas-sps-pinn-enose
+git clone https://github.com/laazuardiy9-sudo/Kelompok-3_EAS-SPS.git
+cd Kelompok-3_EAS-SPS
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1              # Linux/macOS: source .venv/bin/activate
 pip install --default-timeout=300 torch --index-url https://download.pytorch.org/whl/cpu
